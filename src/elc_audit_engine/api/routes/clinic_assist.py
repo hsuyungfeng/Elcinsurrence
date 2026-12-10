@@ -14,13 +14,15 @@ from zoneinfo import ZoneInfo
 
 from flask import Blueprint, current_app, jsonify, request, send_from_directory
 
-from elc_audit_engine.api.context import case_store
+from ..context import case_store
 
 bp = Blueprint("clinic_assist", __name__)
 logger = logging.getLogger(__name__)
 
 MAX_PRE_INTAKE_BYTES = 1_048_576
 _INTAKE_ID_RE = re.compile(r"^CA-[0-9a-f]{16}$")
+_CONSULT_ID_RE = re.compile(r"^CON-[0-9a-f]{16}$")
+_CYCLE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _VALID_TIERS = {"high_priority", "medium", "routine"}
 _TAIPEI_TZ = ZoneInfo("Asia/Taipei")
 
@@ -141,3 +143,203 @@ def get_pre_intake(intake_id: str) -> Any:
     if item is None:
         return jsonify({"status": "error", "error": "Not found"}), 404
     return jsonify({"status": "ok", "item": item}), 200
+
+
+def _read_json_body_limited() -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
+    raw = request.stream.read(MAX_PRE_INTAKE_BYTES + 1)
+    if len(raw) > MAX_PRE_INTAKE_BYTES:
+        return None, (jsonify({"status": "error", "error": "Payload too large (max 1MB)"}), 413)
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None, (jsonify({"status": "error", "error": "Invalid UTF-8 JSON body"}), 400)
+    if not isinstance(payload, dict):
+        return None, (jsonify({"status": "error", "error": "JSON body must be an object"}), 400)
+    return payload, None
+
+
+@bp.route("/api/clinic-assist/consult/advise", methods=["POST"])
+def post_consult_advise() -> Any:
+    try:
+        _load_clinic_assist_modules()
+        from src.clinic_assist.consult_service import ConsultService  # type: ignore[import-not-found]
+        from src.clinic_assist.identity import ValidationError  # type: ignore[import-not-found]
+    except ImportError:
+        return jsonify({"status": "error", "error": "ClinicAssist module unavailable"}), 503
+
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    db_path = case_store().db_path
+    soap_draft_warning: str | None = None
+    cycle_id = (payload.get("cycle_id") or "").strip()
+    if cycle_id:
+        if not _CYCLE_ID_RE.match(cycle_id):
+            return jsonify({"status": "error", "error": "Invalid cycle_id format"}), 400
+        import sqlite3
+
+        conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            cyc = conn.execute(
+                "SELECT draft_id FROM recording_cycles WHERE cycle_id = ?",
+                (cycle_id,),
+            ).fetchone()
+            if cyc is None:
+                return jsonify({"status": "error", "error": "cycle_not_found"}), 404
+            draft_id = cyc["draft_id"]
+            if not draft_id:
+                return jsonify({"status": "error", "error": "cycle_draft_not_ready"}), 409
+            draft = conn.execute(
+                "SELECT state FROM soap_drafts WHERE draft_id = ?",
+                (draft_id,),
+            ).fetchone()
+            if draft is not None:
+                if draft["state"] == "rejected":
+                    return jsonify({"status": "error", "error": "soap_draft_rejected"}), 409
+                if draft["state"] in ("quality_failed", "needs_review"):
+                    soap_draft_warning = f"soap_draft_{draft['state']}"
+        finally:
+            conn.close()
+
+    service = ConsultService(db_path=db_path)
+    try:
+        result = service.advise(payload)
+    except ValidationError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+    if soap_draft_warning:
+        result["soap_draft_warning"] = soap_draft_warning
+
+    logger.info(
+        "clinic_assist_consult_advise consult_id=%s state=%s llm_used=%s",
+        result.get("consult_id"),
+        result.get("state"),
+        result.get("llm_used"),
+    )
+    return jsonify(result), 200
+
+
+@bp.route("/api/clinic-assist/consults/<consult_id>", methods=["GET"])
+def get_consult(consult_id: str) -> Any:
+    try:
+        _load_clinic_assist_modules()
+        from src.clinic_assist.consult_repo import ConsultRepository  # type: ignore[import-not-found]
+    except ImportError:
+        return jsonify({"status": "error", "error": "ClinicAssist module unavailable"}), 503
+
+    if not _CONSULT_ID_RE.match(consult_id):
+        return jsonify({"status": "error", "error": "Invalid consult_id format"}), 400
+
+    repo = ConsultRepository(case_store().db_path)
+    item = repo.get_consult(consult_id)
+    if item is None:
+        return jsonify({"status": "error", "error": "Not found"}), 404
+    return jsonify({"status": "ok", "item": item}), 200
+
+
+@bp.route("/api/clinic-assist/consults/<consult_id>/backfill", methods=["POST"])
+def post_consult_backfill(consult_id: str) -> Any:
+    try:
+        _load_clinic_assist_modules()
+        from src.clinic_assist.consult_repo import (  # type: ignore[import-not-found]
+            ConsultConflictError,
+            ConsultNotFoundError,
+            ConsultRepository,
+        )
+        from src.clinic_assist.presubmission import normalize_soap  # type: ignore[import-not-found]
+    except ImportError:
+        return jsonify({"status": "error", "error": "ClinicAssist module unavailable"}), 503
+
+    if not _CONSULT_ID_RE.match(consult_id):
+        return jsonify({"status": "error", "error": "Invalid consult_id format"}), 400
+
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    target_machine_id = str(payload.get("target_machine_id") or "").strip()
+    if not target_machine_id:
+        return jsonify({"status": "error", "error": "target_machine_id is required"}), 400
+
+    confirmed = payload.get("confirmed")
+    if not isinstance(confirmed, dict):
+        return jsonify({"status": "error", "error": "confirmed object is required"}), 400
+
+    store = case_store()
+    repo = ConsultRepository(store.db_path)
+    now_iso = datetime.now(_TAIPEI_TZ).isoformat()
+
+    try:
+        p1 = repo.begin_backfill_phase1(
+            consult_id=consult_id,
+            confirmed=confirmed,
+            target_machine_id=target_machine_id,
+            now_iso=now_iso,
+        )
+    except ConsultNotFoundError:
+        return jsonify({"status": "error", "error": "Not found"}), 404
+    except ConsultConflictError as exc:
+        return jsonify({"status": "error", "error": exc.error_code, **exc.detail}), 409
+
+    job_id = p1["job_id"]
+    if p1.get("already_queued"):
+        return jsonify(
+            {
+                "status": "ok",
+                "consult_id": consult_id,
+                "state": p1["state"],
+                "his_job_id": job_id,
+                "already_queued": True,
+            }
+        ), 200
+
+    norm_soap = normalize_soap(confirmed.get("soap"))
+    minimal_payload = {
+        "machine_id": target_machine_id,
+        "consult_id": consult_id,
+        "case_payload": {
+            "soap": {
+                "s": norm_soap["S"],
+                "o": norm_soap["O"],
+                "a": norm_soap["A"],
+                "p": norm_soap["P"],
+            },
+            "write_soap_only": True,
+        },
+    }
+
+    from elc_audit_engine import bridge_queue
+
+    bridge_queue.ensure_job(
+        store,
+        job_id=job_id,
+        s_type_code="HIS_PUSH",
+        target_id=consult_id,
+        actor="clinic_assist",
+        extra_payload=minimal_payload,
+    )
+
+    updated = repo.complete_backfill_phase3(
+        consult_id=consult_id,
+        job_id=job_id,
+        now_iso=datetime.now(_TAIPEI_TZ).isoformat(),
+    )
+    logger.info(
+        "clinic_assist_consult_backfill consult_id=%s state=%s his_job_id=%s",
+        consult_id,
+        updated["state"],
+        updated["his_job_id"],
+    )
+    return jsonify(
+        {
+            "status": "ok",
+            "consult_id": consult_id,
+            "state": updated["state"],
+            "his_job_id": updated["his_job_id"],
+            "already_queued": False,
+        }
+    ), 200

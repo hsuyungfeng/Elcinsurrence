@@ -347,6 +347,36 @@ CREATE INDEX IF NOT EXISTS idx_ca_leads_status
     ON clinic_assist_selfpay_leads (lead_status, is_selfpay_patient)
 """
 
+SCHEMA_CLINIC_ASSIST_CONSULTS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_consults (
+    consult_id TEXT PRIMARY KEY,
+    intake_id TEXT,
+    cycle_id TEXT,
+    visit_date TEXT NOT NULL,
+    soap_json TEXT NOT NULL,
+    proposed_json TEXT NOT NULL,
+    advice_json TEXT NOT NULL,
+    confirmed_json TEXT,
+    state TEXT NOT NULL DEFAULT 'advised',
+    his_job_id TEXT,
+    target_machine_id TEXT,
+    llm_used INTEGER NOT NULL DEFAULT 0,
+    llm_degraded INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_CONSULTS_INTAKE_DATE = """
+CREATE INDEX IF NOT EXISTS idx_ca_consults_intake_date
+    ON clinic_assist_consults (intake_id, visit_date, updated_at)
+"""
+
+SCHEMA_INDEX_CA_CONSULTS_STATE_JOB = """
+CREATE INDEX IF NOT EXISTS idx_ca_consults_state_job
+    ON clinic_assist_consults (state, his_job_id)
+"""
+
 
 def get_connection(db_path: str) -> sqlite3.Connection:
     """建立（或開啟）SQLite 連線，回傳前確保父目錄存在。
@@ -400,6 +430,9 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_INDEX_CA_SCORES_TIER_SCORE)
         conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_LEADS)
         conn.execute(SCHEMA_INDEX_CA_LEADS_STATUS)
+        conn.execute(SCHEMA_CLINIC_ASSIST_CONSULTS)
+        conn.execute(SCHEMA_INDEX_CA_CONSULTS_INTAKE_DATE)
+        conn.execute(SCHEMA_INDEX_CA_CONSULTS_STATE_JOB)
 
         # 冪等加欄：Phase 31 his_job_id, his_machine_id
         cursor = conn.cursor()

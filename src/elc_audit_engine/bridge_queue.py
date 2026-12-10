@@ -347,6 +347,27 @@ def report_status(
 
     if not _compare_and_swap(store, job_id, job, updated):
         raise BridgeConflictError("任務已被其他程序更新，請重新讀取後再回報")
+
+    extra = updated.get("extra_payload") or {}
+    consult_id = extra.get("consult_id") if isinstance(extra, dict) else None
+    final_status = updated.get("status")
+    if (
+        updated.get("s_type_code") == "HIS_PUSH"
+        and consult_id
+        and final_status in (STATUS_SUCCESS, STATUS_FAILED_PERMANENT, STATUS_NEEDS_REVIEW)
+    ):
+        import os
+        import sys
+        from pathlib import Path
+
+        ca_root = Path(os.environ.get("CLINIC_ASSIST_ROOT", "/home/hsu/Desktop/ClinicAssist"))
+        if (ca_root / "src" / "clinic_assist" / "consult_repo.py").exists():
+            if str(ca_root) not in sys.path:
+                sys.path.insert(0, str(ca_root))
+            from src.clinic_assist.consult_repo import sync_consult_from_bridge_status  # type: ignore[import-not-found]
+
+            sync_consult_from_bridge_status(store.db_path, str(consult_id), str(final_status))
+
     return updated
 
 

@@ -8,6 +8,18 @@
   const statusBanner = document.getElementById("ca-status-banner");
   const listEl = document.getElementById("ca-intake-list");
   const detailEl = document.getElementById("ca-detail-content");
+  const consultStateBadge = document.getElementById("ca-consult-state-badge");
+  const soapSEl = document.getElementById("ca-soap-s");
+  const soapOEl = document.getElementById("ca-soap-o");
+  const soapAEl = document.getElementById("ca-soap-a");
+  const soapPEl = document.getElementById("ca-soap-p");
+  const machineIdEl = document.getElementById("ca-machine-id");
+  const adviseBtn = document.getElementById("ca-advise-btn");
+  const backfillBtn = document.getElementById("ca-backfill-btn");
+  const consultAdviceEl = document.getElementById("ca-consult-advice");
+
+  let activeIntakeId = null;
+  let activeConsultId = null;
 
   function todayTaipeiISO() {
     const now = new Date();
@@ -126,6 +138,7 @@
       card.appendChild(meta);
 
       card.addEventListener("click", function () {
+        activeIntakeId = item.intake_id;
         loadDetail(item.intake_id);
       });
       frag.appendChild(card);
@@ -156,9 +169,91 @@
     }
   }
 
+  async function runAdvise() {
+    consultStateBadge.textContent = "計算中...";
+    backfillBtn.disabled = true;
+    try {
+      const resp = await fetch("/api/clinic-assist/consult/advise", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          intake_id: activeIntakeId,
+          visit_date: dateInput.value || todayTaipeiISO(),
+          soap: {
+            S: soapSEl.value,
+            O: soapOEl.value,
+            A: soapAEl.value,
+            P: soapPEl.value,
+          },
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        consultStateBadge.textContent = "錯誤";
+        consultAdviceEl.replaceChildren(createEl("div", "ca-detail-empty", data.error || "輔助失敗"));
+        return;
+      }
+      activeConsultId = data.consult_id;
+      consultStateBadge.textContent = data.state;
+      backfillBtn.disabled = false;
+
+      const box = createEl("div", "ca-detail-section");
+      box.appendChild(createEl("h3", "", "Consult ID: " + data.consult_id));
+      const ul = createEl("ul", "ca-detail-list");
+      const alerts = (data.advice && data.advice.safety_alerts) || [];
+      ul.appendChild(createEl("li", "", "安全警示筆數: " + alerts.length));
+      const pre = (data.advice && data.advice.presubmission) || [];
+      ul.appendChild(createEl("li", "", "事前預審筆數: " + pre.length));
+      box.appendChild(ul);
+      consultAdviceEl.replaceChildren(box);
+    } catch (err) {
+      consultStateBadge.textContent = "連線錯誤";
+      consultAdviceEl.replaceChildren(createEl("div", "ca-detail-empty", err.message));
+    }
+  }
+
+  async function runBackfill() {
+    if (!activeConsultId) {
+      return;
+    }
+    const machineId = (machineIdEl.value || "").trim();
+    if (!machineId) {
+      consultStateBadge.textContent = "請輸入 Machine ID";
+      return;
+    }
+    consultStateBadge.textContent = "派發中...";
+    try {
+      const resp = await fetch("/api/clinic-assist/consults/" + encodeURIComponent(activeConsultId) + "/backfill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_machine_id: machineId,
+          confirmed: {
+            soap: {
+              S: soapSEl.value,
+              O: soapOEl.value,
+              A: soapAEl.value,
+              P: soapPEl.value,
+            },
+          },
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        consultStateBadge.textContent = "回填失敗: " + (data.error || resp.status);
+        return;
+      }
+      consultStateBadge.textContent = data.state + " (" + data.his_job_id + ")";
+    } catch (err) {
+      consultStateBadge.textContent = "連線錯誤: " + err.message;
+    }
+  }
+
   dateInput.value = todayTaipeiISO();
   refreshBtn.addEventListener("click", loadList);
   tierSelect.addEventListener("change", loadList);
   dateInput.addEventListener("change", loadList);
+  adviseBtn.addEventListener("click", runAdvise);
+  backfillBtn.addEventListener("click", runBackfill);
   loadList();
 })();

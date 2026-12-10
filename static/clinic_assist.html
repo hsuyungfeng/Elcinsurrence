@@ -44,6 +44,30 @@
         請從左側選擇一筆候診資料檢視詳情
       </div>
     </section>
+
+    <section class="ca-consult-panel">
+      <div class="ca-panel-header">
+        <h2>看診即時輔助與確認回填</h2>
+        <span id="ca-consult-state-badge" class="ca-badge">待輔助</span>
+      </div>
+      <div class="ca-consult-form">
+        <label for="ca-soap-s">S (主訴)</label>
+        <textarea id="ca-soap-s" rows="2"></textarea>
+        <label for="ca-soap-o">O (客觀檢查)</label>
+        <textarea id="ca-soap-o" rows="2"></textarea>
+        <label for="ca-soap-a">A (評估診斷)</label>
+        <textarea id="ca-soap-a" rows="2"></textarea>
+        <label for="ca-soap-p">P (處置計畫)</label>
+        <textarea id="ca-soap-p" rows="2"></textarea>
+        <label for="ca-machine-id">目標工作站 Machine ID</label>
+        <input type="text" id="ca-machine-id" placeholder="例如 DESKTOP-CLINIC-01">
+        <div class="ca-consult-actions">
+          <button type="button" id="ca-advise-btn">產生預審與輔助建議</button>
+          <button type="button" id="ca-backfill-btn" disabled>確認回填 HIS</button>
+        </div>
+      </div>
+      <div id="ca-consult-advice" class="ca-detail-empty">尚未產生看診建議</div>
+    </section>
   </main>
 
   <script src="/static/js/clinic_assist.js" defer></script>
