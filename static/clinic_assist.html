@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ClinicAssist 候診預整合儀表板</title>
+  <link rel="stylesheet" href="/static/css/clinic_assist.css">
+</head>
+<body>
+  <header class="ca-header">
+    <div class="ca-header-title">
+      <h1>ClinicAssist 候診預整合儀表板</h1>
+      <p class="ca-subtitle">Phase 1 Deterministic 評分與健保雲端紅旗總覽</p>
+    </div>
+    <div class="ca-controls">
+      <label for="ca-date-input">看診日期</label>
+      <input type="date" id="ca-date-input">
+      <label for="ca-tier-select">分級篩選</label>
+      <select id="ca-tier-select">
+        <option value="">全部分級</option>
+        <option value="high_priority">高優先 (high_priority)</option>
+        <option value="medium">中度 (medium)</option>
+        <option value="routine">常規 (routine)</option>
+      </select>
+      <button type="button" id="ca-refresh-btn">重新整理</button>
+    </div>
+  </header>
+
+  <main class="ca-main">
+    <section class="ca-list-panel">
+      <div class="ca-panel-header">
+        <h2>候診名單</h2>
+        <span id="ca-count-badge" class="ca-badge">0 筆</span>
+      </div>
+      <div id="ca-status-banner" class="ca-status-banner">載入中...</div>
+      <div id="ca-intake-list" class="ca-intake-list"></div>
+    </section>
+
+    <section class="ca-detail-panel">
+      <div class="ca-panel-header">
+        <h2>預整合詳情</h2>
+      </div>
+      <div id="ca-detail-content" class="ca-detail-empty">
+        請從左側選擇一筆候診資料檢視詳情
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/clinic_assist.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,182 @@
+:root {
+  --bg: #f5f7fa;
+  --card: #ffffff;
+  --border: #dce1e8;
+  --text: #1f2937;
+  --muted: #6b7280;
+  --high: #dc2626;
+  --medium: #d97706;
+  --routine: #059669;
+  --primary: #2563eb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.ca-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 1.5rem;
+  background: var(--card);
+  border-bottom: 1px solid var(--border);
+}
+
+.ca-header-title h1 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.ca-subtitle {
+  margin: 0.25rem 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.ca-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.ca-controls input,
+.ca-controls select,
+.ca-controls button {
+  padding: 0.4rem 0.65rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.9rem;
+}
+
+.ca-controls button {
+  background: var(--primary);
+  color: #fff;
+  border-color: var(--primary);
+  cursor: pointer;
+}
+
+.ca-main {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr;
+  gap: 1rem;
+  padding: 1rem 1.5rem;
+}
+
+.ca-list-panel,
+.ca-detail-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+  min-height: 70vh;
+}
+
+.ca-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.ca-panel-header h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.ca-badge {
+  background: #e5e7eb;
+  padding: 0.2rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+}
+
+.ca-status-banner {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-bottom: 0.5rem;
+}
+
+.ca-intake-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.ca-intake-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem;
+  cursor: pointer;
+  background: #fff;
+}
+
+.ca-intake-card:hover {
+  border-color: var(--primary);
+}
+
+.ca-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 600;
+}
+
+.ca-tier-high_priority {
+  color: var(--high);
+}
+
+.ca-tier-medium {
+  color: var(--medium);
+}
+
+.ca-tier-routine {
+  color: var(--routine);
+}
+
+.ca-card-meta {
+  margin-top: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.ca-detail-empty {
+  color: var(--muted);
+  padding: 2rem 0;
+  text-align: center;
+}
+
+.ca-detail-section {
+  margin-bottom: 1rem;
+}
+
+.ca-detail-section h3 {
+  margin: 0 0 0.4rem;
+  font-size: 0.95rem;
+  border-left: 3px solid var(--primary);
+  padding-left: 0.5rem;
+}
+
+.ca-detail-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 900px) {
+  .ca-main {
+    grid-template-columns: 1fr;
+  }
+}

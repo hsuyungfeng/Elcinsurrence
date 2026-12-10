@@ -280,6 +280,74 @@ SCHEMA_CLIENT_PRESENCE = (
 )
 
 
+SCHEMA_CLINIC_ASSIST_PRE_INTAKES = """
+CREATE TABLE IF NOT EXISTS clinic_assist_pre_intakes (
+    intake_id TEXT PRIMARY KEY,
+    visit_date TEXT NOT NULL,
+    patient_key TEXT NOT NULL,
+    identity_type TEXT NOT NULL,
+    chart_no TEXT,
+    patient_profile_json TEXT NOT NULL,
+    cloud_records_json TEXT NOT NULL,
+    clinic_history_json TEXT NOT NULL,
+    source_machine_id TEXT,
+    status TEXT NOT NULL DEFAULT 'ready',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(visit_date, patient_key)
+)
+"""
+
+SCHEMA_INDEX_CA_PRE_INTAKES_DATE_STATUS = """
+CREATE INDEX IF NOT EXISTS idx_ca_pre_intakes_date_status
+    ON clinic_assist_pre_intakes (visit_date, status, updated_at)
+"""
+
+SCHEMA_INDEX_CA_PRE_INTAKES_CHART_IDENTITY = """
+CREATE INDEX IF NOT EXISTS idx_ca_pre_intakes_chart_identity
+    ON clinic_assist_pre_intakes (chart_no, identity_type)
+"""
+
+SCHEMA_CLINIC_ASSIST_SCORES = """
+CREATE TABLE IF NOT EXISTS clinic_assist_scores (
+    intake_id TEXT PRIMARY KEY,
+    total_score INTEGER NOT NULL,
+    tier TEXT NOT NULL,
+    visit_count INTEGER NOT NULL DEFAULT 0,
+    top_diagnoses_json TEXT NOT NULL,
+    red_flags_json TEXT NOT NULL,
+    cloud_summary_json TEXT NOT NULL,
+    selfpay_signals_json TEXT NOT NULL,
+    scored_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_SCORES_TIER_SCORE = """
+CREATE INDEX IF NOT EXISTS idx_ca_scores_tier_score
+    ON clinic_assist_scores (tier, total_score DESC)
+"""
+
+SCHEMA_CLINIC_ASSIST_SELFPAY_LEADS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_selfpay_leads (
+    lead_id TEXT PRIMARY KEY,
+    intake_id TEXT NOT NULL UNIQUE,
+    patient_key TEXT NOT NULL,
+    is_selfpay_patient INTEGER NOT NULL DEFAULT 0,
+    lead_status TEXT NOT NULL DEFAULT 'candidate',
+    recommended_items_json TEXT NOT NULL DEFAULT '[]',
+    notes TEXT,
+    synced_to_cloud INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_LEADS_STATUS = """
+CREATE INDEX IF NOT EXISTS idx_ca_leads_status
+    ON clinic_assist_selfpay_leads (lead_status, is_selfpay_patient)
+"""
+
+
 def get_connection(db_path: str) -> sqlite3.Connection:
     """建立（或開啟）SQLite 連線，回傳前確保父目錄存在。
 
@@ -325,6 +393,13 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_CYCLE_CHUNKS)
         conn.execute(SCHEMA_CYCLE_CONFIRMATIONS)
         conn.execute(SCHEMA_CLIENT_PRESENCE)
+        conn.execute(SCHEMA_CLINIC_ASSIST_PRE_INTAKES)
+        conn.execute(SCHEMA_INDEX_CA_PRE_INTAKES_DATE_STATUS)
+        conn.execute(SCHEMA_INDEX_CA_PRE_INTAKES_CHART_IDENTITY)
+        conn.execute(SCHEMA_CLINIC_ASSIST_SCORES)
+        conn.execute(SCHEMA_INDEX_CA_SCORES_TIER_SCORE)
+        conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_LEADS)
+        conn.execute(SCHEMA_INDEX_CA_LEADS_STATUS)
 
         # 冪等加欄：Phase 31 his_job_id, his_machine_id
         cursor = conn.cursor()
