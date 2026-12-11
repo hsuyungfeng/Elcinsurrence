@@ -182,3 +182,23 @@ def _offline_llm(request, monkeypatch):
         if hasattr(module, "chat_completion"):
             monkeypatch.setattr(module, "chat_completion", _offline)
     yield
+
+
+
+def pytest_collection_modifyitems(config, items):
+    """若環境未提供 ClinicAssist 兄弟儲存庫（例如獨立 CI runner），自動略過其整合測試。"""
+    from pathlib import Path
+
+    ca_root = Path(
+        os.environ.get("CLINIC_ASSIST_ROOT")
+        or (Path(PROJECT_ROOT).parent / "ClinicAssist")
+    )
+    if (ca_root / "src" / "clinic_assist").is_dir():
+        return
+
+    skip_marker = pytest.mark.skip(
+        reason=f"ClinicAssist sibling repo not available at {ca_root}"
+    )
+    for item in items:
+        if Path(str(item.fspath)).name.startswith("test_clinic_assist"):
+            item.add_marker(skip_marker)

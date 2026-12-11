@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: 安裝 uv
-        uses: astral-sh/setup-uv@v3
+        uses: astral-sh/setup-uv@v5
 
       - name: 依 uv.lock 安裝相依套件（鎖定版本，不得自動更新 lock）
         run: uv sync --locked
@@ -26,10 +26,20 @@ jobs:
       - name: 程式碼品質檢查（ruff）
         run: uv run ruff check .
 
+      - name: 嘗試取得 ClinicAssist 兄弟儲存庫（選用，供整合測試使用）
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: hsuyungfeng/ClinicAssist
+          path: _sibling_clinic_assist
+
       - name: 執行測試（pytest，含覆蓋率）
+        env:
+          CLINIC_ASSIST_ROOT: ${{ github.workspace }}/_sibling_clinic_assist
         run: uv run pytest tests/
 
       - name: 執行 SoapVoice 測試（獨立 lock，與根專案分開）
+        if: hashFiles('SoapVoice/pyproject.toml') != ''
         working-directory: SoapVoice
         run: |
           uv sync --locked --no-config --extra server --group dev
