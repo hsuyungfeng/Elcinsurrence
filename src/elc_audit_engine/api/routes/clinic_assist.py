@@ -768,3 +768,110 @@ def post_crm_outcome_webhook() -> Any:
         return jsonify({"status": "error", "error": exc.error, "message": exc.message}), exc.status_code
     except OutcomeError as exc:
         return jsonify({"status": "error", "error": exc.error, "message": exc.message}), exc.status_code
+
+
+@bp.get("/api/clinic-assist/learning/summary")
+def get_learning_summary_route() -> Any:
+    """Return k-anonymity (>=5) clinic learning summary and active model."""
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.learning_repo import get_learning_summary
+
+    clinic_id = get_default_clinic_id()
+    return jsonify(get_learning_summary(case_store().db_path, clinic_id)), 200
+
+
+@bp.post("/api/clinic-assist/learning/train")
+def post_learning_train_route() -> Any:
+    """Enqueue and spawn detached low-priority CPU training subprocess (202 Accepted or 409)."""
+    import sqlite3
+    import subprocess
+    import uuid
+    from datetime import datetime, timezone
+
+    ca_root_path = _get_clinic_assist_root()
+    ca_root = str(ca_root_path)
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.cash_trainer import recover_stale_training_jobs
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+
+    db_path = str(case_store().db_path)
+    clinic_id = get_default_clinic_id()
+    recover_stale_training_jobs(db_path)
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    job_id = f"JOB-{uuid.uuid4().hex[:12]}"
+
+    conn = sqlite3.connect(db_path, timeout=3.0)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        active = conn.execute(
+            """
+            SELECT job_id FROM clinic_assist_training_jobs
+            WHERE clinic_id = ? AND status IN ('queued', 'running')
+            LIMIT 1
+            """,
+            (clinic_id,),
+        ).fetchone()
+        if active is not None:
+            conn.execute("ROLLBACK")
+            return jsonify({"status": "error", "error": "training_already_running", "job_id": active[0]}), 409
+
+        conn.execute(
+            """
+            INSERT INTO clinic_assist_training_jobs (
+                job_id, clinic_id, task_name, status, started_at, heartbeat_at
+            ) VALUES (?, ?, 'selfpay_conversion', 'queued', ?, ?)
+            """,
+            (job_id, clinic_id, now_iso, now_iso),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    train_script = str(ca_root_path / "scripts" / "train_clinic_model.py")
+    subprocess.Popen(
+        [sys.executable, train_script, "--db-path", db_path, "--clinic-id", clinic_id, "--job-id", job_id],
+        close_fds=True,
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return jsonify({"status": "queued", "job_id": job_id, "clinic_id": clinic_id}), 202
+
+
+@bp.get("/api/clinic-assist/learning/train/<job_id>")
+def get_learning_train_status_route(job_id: str) -> Any:
+    """Query status of a background training job."""
+    import sqlite3
+
+    conn = sqlite3.connect(f"file:{case_store().db_path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            "SELECT * FROM clinic_assist_training_jobs WHERE job_id = ?",
+            (job_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        return jsonify({"status": "error", "error": "job_not_found"}), 404
+    return jsonify(dict(row)), 200
+
+
+@bp.post("/api/clinic-assist/learning/rollback")
+def post_learning_rollback_route() -> Any:
+    """Roll back active model to the most recently archived version."""
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.cash_trainer import rollback_active_model
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+
+    clinic_id = get_default_clinic_id()
+    res = rollback_active_model(case_store().db_path, clinic_id)
+    return jsonify(res), 200

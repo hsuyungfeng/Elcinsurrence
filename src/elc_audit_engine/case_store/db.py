@@ -377,6 +377,79 @@ CREATE INDEX IF NOT EXISTS idx_ca_outcomes_lead
     ON clinic_assist_selfpay_outcomes (lead_id)
 """
 
+SCHEMA_CLINIC_ASSIST_LEARNING_EVENTS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_learning_events (
+    event_id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL DEFAULT 'default',
+    event_domain TEXT NOT NULL,
+    source_ref_id TEXT NOT NULL,
+    item_key TEXT NOT NULL,
+    context_key TEXT NOT NULL,
+    features_json TEXT NOT NULL,
+    label INTEGER NOT NULL,
+    occurred_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(clinic_id, event_domain, source_ref_id, item_key)
+)
+"""
+
+SCHEMA_INDEX_CA_LEARNING_EVENTS_DOMAIN_CTX = """
+CREATE INDEX IF NOT EXISTS idx_ca_learning_events_domain_ctx
+    ON clinic_assist_learning_events (clinic_id, event_domain, context_key, item_key)
+"""
+
+SCHEMA_INDEX_CA_LEARNING_EVENTS_TIME = """
+CREATE INDEX IF NOT EXISTS idx_ca_learning_events_time
+    ON clinic_assist_learning_events (clinic_id, event_domain, occurred_at DESC)
+"""
+
+SCHEMA_CLINIC_ASSIST_MODEL_REGISTRY = """
+CREATE TABLE IF NOT EXISTS clinic_assist_model_registry (
+    model_id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL DEFAULT 'default',
+    task_name TEXT NOT NULL,
+    algorithm TEXT NOT NULL,
+    hyperparams_json TEXT NOT NULL,
+    selected_features_json TEXT NOT NULL,
+    metrics_json TEXT NOT NULL,
+    artifact_json TEXT NOT NULL,
+    status TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    activated_at TEXT
+)
+"""
+
+SCHEMA_INDEX_CA_MODEL_REGISTRY_ACTIVE = """
+CREATE INDEX IF NOT EXISTS idx_ca_model_registry_active
+    ON clinic_assist_model_registry (clinic_id, task_name, status, activated_at DESC)
+"""
+
+SCHEMA_INDEX_CA_MODEL_REGISTRY_ONE_ACTIVE = """
+CREATE UNIQUE INDEX IF NOT EXISTS idx_ca_model_registry_one_active
+    ON clinic_assist_model_registry (clinic_id, task_name)
+    WHERE status = 'active'
+"""
+
+SCHEMA_CLINIC_ASSIST_TRAINING_JOBS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_training_jobs (
+    job_id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL DEFAULT 'default',
+    task_name TEXT NOT NULL,
+    status TEXT NOT NULL,
+    pid INTEGER,
+    result_json TEXT,
+    error_message TEXT,
+    started_at TEXT NOT NULL,
+    heartbeat_at TEXT NOT NULL,
+    finished_at TEXT
+)
+"""
+
+SCHEMA_INDEX_CA_TRAINING_JOBS_CLINIC_STATUS = """
+CREATE INDEX IF NOT EXISTS idx_ca_training_jobs_clinic_status
+    ON clinic_assist_training_jobs (clinic_id, status, heartbeat_at DESC)
+"""
+
 SCHEMA_CLINIC_ASSIST_CONSULTS = """
 CREATE TABLE IF NOT EXISTS clinic_assist_consults (
     consult_id TEXT PRIMARY KEY,
@@ -570,6 +643,14 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_OUTCOMES)
         conn.execute(SCHEMA_INDEX_CA_OUTCOMES_PATIENT_OCCURRED)
         conn.execute(SCHEMA_INDEX_CA_OUTCOMES_LEAD)
+        conn.execute(SCHEMA_CLINIC_ASSIST_LEARNING_EVENTS)
+        conn.execute(SCHEMA_INDEX_CA_LEARNING_EVENTS_DOMAIN_CTX)
+        conn.execute(SCHEMA_INDEX_CA_LEARNING_EVENTS_TIME)
+        conn.execute(SCHEMA_CLINIC_ASSIST_MODEL_REGISTRY)
+        conn.execute(SCHEMA_INDEX_CA_MODEL_REGISTRY_ACTIVE)
+        conn.execute(SCHEMA_INDEX_CA_MODEL_REGISTRY_ONE_ACTIVE)
+        conn.execute(SCHEMA_CLINIC_ASSIST_TRAINING_JOBS)
+        conn.execute(SCHEMA_INDEX_CA_TRAINING_JOBS_CLINIC_STATUS)
         conn.execute(SCHEMA_CLINIC_ASSIST_CONSULTS)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_INTAKE_DATE)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_STATE_JOB)
