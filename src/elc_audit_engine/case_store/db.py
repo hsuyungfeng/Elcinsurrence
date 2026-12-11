@@ -333,7 +333,7 @@ CREATE TABLE IF NOT EXISTS clinic_assist_selfpay_leads (
     intake_id TEXT NOT NULL UNIQUE,
     patient_key TEXT NOT NULL,
     is_selfpay_patient INTEGER NOT NULL DEFAULT 0,
-    lead_status TEXT NOT NULL DEFAULT 'candidate',
+    lead_status TEXT NOT NULL DEFAULT 'new',
     recommended_items_json TEXT NOT NULL DEFAULT '[]',
     notes TEXT,
     synced_to_cloud INTEGER NOT NULL DEFAULT 0,
@@ -539,6 +539,41 @@ def init_schema(db_path: str) -> None:
             conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN latest_analysis_id TEXT")
         if "crm_chart_no" not in ca_leads_cols:
             conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN crm_chart_no TEXT")
+
+        # 冪等遷移：統一 lead_status 預設值為 'new'
+        conn.execute(
+            "UPDATE clinic_assist_selfpay_leads SET lead_status = 'new' WHERE lead_status = 'candidate'"
+        )
+
+        # 冪等加欄：Phase 3.5 clinic_assist_pre_intakes
+        cursor.execute("PRAGMA table_info(clinic_assist_pre_intakes)")
+        ca_pre_intake_cols = {row[1] for row in cursor.fetchall()}
+        if "cloud_purged_at" not in ca_pre_intake_cols:
+            conn.execute("ALTER TABLE clinic_assist_pre_intakes ADD COLUMN cloud_purged_at TEXT")
+
+        # 冪等加欄：Phase 3.5 clinic_assist_scores
+        cursor.execute("PRAGMA table_info(clinic_assist_scores)")
+        ca_scores_cols = {row[1] for row in cursor.fetchall()}
+        if "reconciliation_json" not in ca_scores_cols:
+            conn.execute(
+                "ALTER TABLE clinic_assist_scores ADD COLUMN reconciliation_json TEXT NOT NULL DEFAULT '{}'"
+            )
+
+        # 冪等加欄：Phase 3.5 clinic_assist_selfpay_analyses
+        cursor.execute("PRAGMA table_info(clinic_assist_selfpay_analyses)")
+        ca_analyses_cols = {row[1] for row in cursor.fetchall()}
+        if "acceptance_score" not in ca_analyses_cols:
+            conn.execute(
+                "ALTER TABLE clinic_assist_selfpay_analyses ADD COLUMN acceptance_score INTEGER NOT NULL DEFAULT 0"
+            )
+        if "acceptance_reasons_json" not in ca_analyses_cols:
+            conn.execute(
+                "ALTER TABLE clinic_assist_selfpay_analyses ADD COLUMN acceptance_reasons_json TEXT NOT NULL DEFAULT '[]'"
+            )
+        if "clinical_tier" not in ca_analyses_cols:
+            conn.execute(
+                "ALTER TABLE clinic_assist_selfpay_analyses ADD COLUMN clinical_tier TEXT NOT NULL DEFAULT 'routine'"
+            )
 
         conn.commit()
     finally:

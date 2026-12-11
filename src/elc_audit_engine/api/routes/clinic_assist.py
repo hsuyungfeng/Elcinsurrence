@@ -584,3 +584,45 @@ def api_clinic_assist_sync_outbox():
         limit=limit,
     )
     return jsonify({"status": "ok", "items": rows}), 200
+
+
+@bp.route("/api/clinic-assist/maintenance/purge-cloud-records", methods=["POST"])
+def api_clinic_assist_purge_cloud_records():
+    import os
+    from flask import current_app
+    _load_phase3_modules()
+    from src.clinic_assist import repository
+
+    payload = request.get_json(silent=True) or {}
+    raw_hours = payload.get("max_age_hours")
+    max_age_hours: int | None = None
+    if raw_hours is not None:
+        try:
+            max_age_hours = int(raw_hours)
+            if max_age_hours < 0:
+                return jsonify({"status": "error", "error": "max_age_hours must be >= 0"}), 400
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "error": "Invalid max_age_hours"}), 400
+
+    effective_hours = (
+        max_age_hours
+        if max_age_hours is not None
+        else int(os.environ.get("CLINIC_ASSIST_CLOUD_PURGE_HOURS", "24"))
+    )
+    store = case_store()
+    purged_count = repository.purge_expired_cloud_records(
+        store.db_path,
+        max_age_hours=effective_hours,
+    )
+    current_app.logger.info(
+        "clinic_assist.purge_cloud_records purged_count=%s max_age_hours=%s",
+        purged_count,
+        effective_hours,
+    )
+    return jsonify(
+        {
+            "status": "ok",
+            "purged_count": purged_count,
+            "max_age_hours": effective_hours,
+        }
+    ), 200
