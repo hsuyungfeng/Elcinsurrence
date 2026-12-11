@@ -3,112 +3,174 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ClinicAssist 候診預整合儀表板</title>
+  <title>ClinicAssist 臨床決策與候診預整合儀表板</title>
   <link rel="stylesheet" href="/static/css/clinic_assist.css">
 </head>
 <body>
-  <header class="ca-header">
-    <div class="ca-header-title">
-      <h1>ClinicAssist 候診預整合儀表板</h1>
-      <p class="ca-subtitle">Phase 1 Deterministic 評分與健保雲端紅旗總覽</p>
-    </div>
-    <div class="ca-controls">
-      <label for="ca-date-input">看診日期</label>
-      <input type="date" id="ca-date-input">
-      <label for="ca-tier-select">分級篩選</label>
-      <select id="ca-tier-select">
-        <option value="">全部分級</option>
-        <option value="high_priority">高優先 (high_priority)</option>
-        <option value="medium">中度 (medium)</option>
-        <option value="routine">常規 (routine)</option>
-      </select>
-      <button type="button" id="ca-refresh-btn">重新整理</button>
-    </div>
-  </header>
-  <section class="ca-status-strip" aria-label="系統整合狀態">
-    <span id="ca-nhi6-status" class="ca-badge">健保 6.0：檢查中...</span>
-    <span id="ca-catalog-count" class="ca-badge">自費目錄：-- 項</span>
-  </section>
-
-  <main class="ca-main">
-    <section class="ca-list-panel">
-      <div class="ca-panel-header">
-        <h2>候診名單</h2>
-        <span id="ca-count-badge" class="ca-badge">0 筆</span>
-      </div>
-      <div id="ca-status-banner" class="ca-status-banner">載入中...</div>
-      <div id="ca-intake-list" class="ca-intake-list"></div>
-    </section>
-
-    <section class="ca-detail-panel">
-      <div class="ca-panel-header">
-        <h2>預整合詳情</h2>
-      </div>
-      <div id="ca-detail-content" class="ca-detail-empty">
-        請從左側選擇一筆候診資料檢視詳情
-      </div>
-    </section>
-
-    <section class="ca-consult-panel">
-      <div class="ca-panel-header">
-        <h2>看診即時輔助與確認回填</h2>
-        <span id="ca-consult-state-badge" class="ca-badge">待輔助</span>
-      </div>
-      <div class="ca-consult-form">
-        <label for="ca-soap-s">S (主訴)</label>
-        <textarea id="ca-soap-s" rows="2"></textarea>
-        <label for="ca-soap-o">O (客觀檢查)</label>
-        <textarea id="ca-soap-o" rows="2"></textarea>
-        <label for="ca-soap-a">A (評估診斷)</label>
-        <textarea id="ca-soap-a" rows="2"></textarea>
-        <label for="ca-soap-p">P (處置計畫)</label>
-        <textarea id="ca-soap-p" rows="2"></textarea>
-        <label for="ca-machine-id">目標工作站 Machine ID</label>
-        <input type="text" id="ca-machine-id" placeholder="例如 DESKTOP-CLINIC-01">
-        <div class="ca-consult-actions">
-          <button type="button" id="ca-advise-btn">產生預審與輔助建議</button>
-          <button type="button" id="ca-backfill-btn" disabled>確認回填 HIS</button>
+  <div class="ca-app-shell">
+    <header class="ca-topbar">
+      <div class="ca-brand">
+        <div class="ca-brand-mark" aria-hidden="true">CA</div>
+        <div class="ca-brand-text">
+          <h1>ClinicAssist</h1>
+          <p class="ca-subtitle">單頁臨床預整合・事前預審・自費經營中樞</p>
         </div>
       </div>
-      <div id="ca-consult-advice" class="ca-detail-empty">尚未產生看診建議</div>
-    </section>
 
-    <section class="ca-detail-section" id="ca-phase3-section">
-      <div class="ca-section-head">
-        <h2>自費經營與雲端同步</h2>
-        <span id="ca-sync-status-badge" class="ca-badge">待同步</span>
-      </div>
-      <div class="ca-consult-form">
-        <div class="ca-consult-actions">
-          <button type="button" id="ca-selfpay-analyze-btn">產生自費經營分析</button>
-          <button type="button" id="ca-dt-backup-btn" disabled>備份至 doctor-toolbox</button>
-          <button type="button" id="ca-crm-intake-btn">同步 CRM Intake</button>
-          <button type="button" id="ca-crm-presched-btn">建立 CRM 預排草稿</button>
-        </div>
-        <label for="ca-lead-status-select">跟進狀態</label>
-        <select id="ca-lead-status-select">
-          <option value="new">new</option>
-          <option value="contacted">contacted</option>
-          <option value="scheduled">scheduled</option>
-          <option value="converted">converted</option>
-          <option value="declined">declined</option>
-          <option value="archived">archived</option>
-        </select>
-        <label for="ca-is-selfpay-checkbox">
-          <input type="checkbox" id="ca-is-selfpay-checkbox"> 確認為自費病人（允許受控備份）
+      <section class="ca-status-strip" aria-label="系統整合狀態">
+        <span id="ca-nhi6-status" class="ca-pill ca-pill-neutral">健保 6.0：檢查中...</span>
+        <span id="ca-catalog-count" class="ca-pill ca-pill-neutral">自費目錄：-- 項</span>
+        <span id="ca-learning-status" class="ca-pill ca-pill-neutral">自學習：載入中...</span>
+        <button type="button" id="ca-learning-train-btn" class="ca-btn ca-btn-ghost ca-btn-xs">觸發離線訓練</button>
+      </section>
+
+      <div class="ca-controls">
+        <label class="ca-control-field" for="ca-date-input">
+          <span>看診日期</span>
+          <input type="date" id="ca-date-input">
         </label>
-        <label for="ca-crm-chart-no">CRM 偽代碼病歷號 (crm_chart_no)</label>
-        <input type="text" id="ca-crm-chart-no" placeholder="例如 SYNTH-CHART-1001">
-        <label for="ca-cloud-patient-id">雲端病患 ID (cloud_patient_id)</label>
-        <input type="text" id="ca-cloud-patient-id" placeholder="doctor-toolbox.com 病患 ID">
-        <div class="ca-consult-actions">
-          <button type="button" id="ca-lead-save-btn">儲存自費與同步設定</button>
+        <label class="ca-control-field" for="ca-tier-select">
+          <span>臨床分級</span>
+          <select id="ca-tier-select">
+            <option value="">全部分級</option>
+            <option value="high_priority">高優先 (high_priority)</option>
+            <option value="medium">中度 (medium)</option>
+            <option value="routine">常規 (routine)</option>
+          </select>
+        </label>
+        <button type="button" id="ca-refresh-btn" class="ca-btn ca-btn-primary">重新整理</button>
+      </div>
+    </header>
+
+    <main class="ca-workspace">
+      <aside class="ca-queue-rail" aria-label="候診名單">
+        <div class="ca-rail-head">
+          <div class="ca-rail-title-row">
+            <h2>候診名單</h2>
+            <span id="ca-count-badge" class="ca-badge ca-badge-teal">0 筆</span>
+          </div>
+          <div class="ca-search-wrap">
+            <input type="search" id="ca-search-input" placeholder="篩選姓名、病歷號或 Intake ID..." aria-label="搜尋候診病患">
+          </div>
+          <div id="ca-status-banner" class="ca-status-banner">載入中...</div>
+        </div>
+        <div id="ca-intake-list" class="ca-intake-list"></div>
+      </aside>
+
+      <div class="ca-bento-stage">
+        <section class="ca-card ca-card-hero ca-detail-panel" aria-label="預整合與外院差異比對">
+          <div class="ca-card-head">
+            <div>
+              <h2>預整合摘要與外院差異比對</h2>
+              <p class="ca-card-desc">整合健保雲端紅旗、本院就診史與 4 類外院差異警示</p>
+            </div>
+            <span id="ca-active-patient-pill" class="ca-badge ca-badge-muted">尚未選取病患</span>
+          </div>
+          <div id="ca-detail-content" class="ca-detail-empty">
+            請從左側候診名單點選一位病患，立即檢視完整臨床摘要與外院差異比對。
+          </div>
+        </section>
+
+        <div class="ca-bento-split">
+          <section class="ca-card ca-consult-panel" aria-label="看診即時輔助與確認回填">
+            <div class="ca-card-head">
+              <div>
+                <h2>看診即時 SOAP 與 HIS 回填</h2>
+                <p class="ca-card-desc">過敏硬規則守護・健保事前預審・醫師確認後回寫</p>
+              </div>
+              <span id="ca-consult-state-badge" class="ca-badge ca-badge-muted">待輔助</span>
+            </div>
+
+            <div class="ca-consult-form">
+              <div class="ca-soap-grid">
+                <label class="ca-field" for="ca-soap-s">
+                  <span>S 主訴 (Subjective)</span>
+                  <textarea id="ca-soap-s" rows="3" placeholder="病患主訴與症狀描述..."></textarea>
+                </label>
+                <label class="ca-field" for="ca-soap-o">
+                  <span>O 客觀檢查 (Objective)</span>
+                  <textarea id="ca-soap-o" rows="3" placeholder="理學檢查、生命徵象或檢驗數值..."></textarea>
+                </label>
+                <label class="ca-field" for="ca-soap-a">
+                  <span>A 評估診斷 (Assessment)</span>
+                  <textarea id="ca-soap-a" rows="3" placeholder="臨床評估與 ICD-10 診斷..."></textarea>
+                </label>
+                <label class="ca-field" for="ca-soap-p">
+                  <span>P 處置計畫 (Plan)</span>
+                  <textarea id="ca-soap-p" rows="3" placeholder="用藥、處置、衛教與追蹤計畫..."></textarea>
+                </label>
+              </div>
+
+              <div class="ca-inline-bar">
+                <label class="ca-field ca-field-grow" for="ca-machine-id">
+                  <span>目標工作站 Machine ID</span>
+                  <input type="text" id="ca-machine-id" placeholder="例如 DESKTOP-CLINIC-01">
+                </label>
+                <div class="ca-consult-actions">
+                  <button type="button" id="ca-advise-btn" class="ca-btn ca-btn-primary">產生預審與輔助建議</button>
+                  <button type="button" id="ca-backfill-btn" class="ca-btn ca-btn-secondary" disabled>確認回填 HIS</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="ca-consult-advice" class="ca-subpanel ca-detail-empty">尚未產生看診建議</div>
+          </section>
+
+          <section class="ca-card ca-selfpay-panel" id="ca-phase3-section" aria-label="自費經營與雲端同步">
+            <div class="ca-card-head">
+              <div>
+                <h2>自費經營分析與雲端／CRM 同步</h2>
+                <p class="ca-card-desc">A/B/C 接受度評估・雙軌話術・doctor-toolbox 與 CRM 串接</p>
+              </div>
+              <span id="ca-sync-status-badge" class="ca-badge ca-badge-muted">待同步</span>
+            </div>
+
+            <div class="ca-action-toolbar">
+              <button type="button" id="ca-selfpay-analyze-btn" class="ca-btn ca-btn-accent">產生自費經營分析</button>
+              <button type="button" id="ca-dt-backup-btn" class="ca-btn ca-btn-secondary" disabled>備份至 doctor-toolbox</button>
+              <button type="button" id="ca-crm-intake-btn" class="ca-btn ca-btn-ghost">同步 CRM Intake</button>
+              <button type="button" id="ca-crm-presched-btn" class="ca-btn ca-btn-ghost">建立 CRM 預排草稿</button>
+            </div>
+
+            <div id="ca-selfpay-analysis-result" class="ca-subpanel ca-detail-empty">尚未執行自費經營分析</div>
+            <div id="ca-crm-review-link-box" class="ca-review-link-box"></div>
+
+            <div class="ca-lead-box">
+              <div class="ca-lead-box-head">
+                <h3>跟進狀態與雲端綁定設定</h3>
+                <button type="button" id="ca-lead-save-btn" class="ca-btn ca-btn-primary ca-btn-sm">儲存設定</button>
+              </div>
+              <div class="ca-lead-grid">
+                <label class="ca-field" for="ca-lead-status-select">
+                  <span>跟進狀態</span>
+                  <select id="ca-lead-status-select">
+                    <option value="new">new（新候選）</option>
+                    <option value="contacted">contacted（已聯繫）</option>
+                    <option value="scheduled">scheduled（已預約）</option>
+                    <option value="converted">converted（已成交）</option>
+                    <option value="declined">declined（婉拒）</option>
+                    <option value="archived">archived（封存）</option>
+                  </select>
+                </label>
+                <label class="ca-field" for="ca-crm-chart-no">
+                  <span>CRM 偽代碼病歷號 (crm_chart_no)</span>
+                  <input type="text" id="ca-crm-chart-no" placeholder="例如 SYNTH-CHART-1001">
+                </label>
+                <label class="ca-field" for="ca-cloud-patient-id">
+                  <span>雲端病患 ID (cloud_patient_id)</span>
+                  <input type="text" id="ca-cloud-patient-id" placeholder="doctor-toolbox.com 病患 ID">
+                </label>
+                <label class="ca-checkbox-card" for="ca-is-selfpay-checkbox">
+                  <input type="checkbox" id="ca-is-selfpay-checkbox">
+                  <span>確認為自費病人（開啟受控雲端備份）</span>
+                </label>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
-      <div id="ca-selfpay-analysis-result" class="ca-detail-empty">尚未執行自費經營分析</div>
-      <div id="ca-crm-review-link-box" class="ca-detail-empty"></div>
-    </section>
-  </main>
+    </main>
+  </div>
 
   <script src="/static/js/clinic_assist.js" defer></script>
 </body>

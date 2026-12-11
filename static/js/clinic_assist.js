@@ -4,10 +4,12 @@
   const dateInput = document.getElementById("ca-date-input");
   const tierSelect = document.getElementById("ca-tier-select");
   const refreshBtn = document.getElementById("ca-refresh-btn");
+  const searchInput = document.getElementById("ca-search-input");
   const countBadge = document.getElementById("ca-count-badge");
   const statusBanner = document.getElementById("ca-status-banner");
   const listEl = document.getElementById("ca-intake-list");
   const detailEl = document.getElementById("ca-detail-content");
+  const activePatientPill = document.getElementById("ca-active-patient-pill");
   const consultStateBadge = document.getElementById("ca-consult-state-badge");
   const soapSEl = document.getElementById("ca-soap-s");
   const soapOEl = document.getElementById("ca-soap-o");
@@ -18,7 +20,25 @@
   const backfillBtn = document.getElementById("ca-backfill-btn");
   const consultAdviceEl = document.getElementById("ca-consult-advice");
 
+  const selfpayAnalyzeBtn = document.getElementById("ca-selfpay-analyze-btn");
+  const dtBackupBtn = document.getElementById("ca-dt-backup-btn");
+  const crmIntakeBtn = document.getElementById("ca-crm-intake-btn");
+  const crmPreschedBtn = document.getElementById("ca-crm-presched-btn");
+  const leadSaveBtn = document.getElementById("ca-lead-save-btn");
+  const isSelfpayCheckbox = document.getElementById("ca-is-selfpay-checkbox");
+  const leadStatusSelect = document.getElementById("ca-lead-status-select");
+  const crmChartInput = document.getElementById("ca-crm-chart-no");
+  const cloudPatientInput = document.getElementById("ca-cloud-patient-id");
+  const syncBadge = document.getElementById("ca-sync-status-badge");
+  const analysisBox = document.getElementById("ca-selfpay-analysis-result");
+  const reviewLinkBox = document.getElementById("ca-crm-review-link-box");
+
+  const learningStatusEl = document.getElementById("ca-learning-status");
+  const learningTrainBtn = document.getElementById("ca-learning-train-btn");
+
+  let allItems = [];
   let activeIntakeId = null;
+  let activeLeadId = null;
   let activeConsultId = null;
 
   function todayTaipeiISO() {
@@ -47,55 +67,255 @@
     return el;
   }
 
+  function setBadgeTone(el, text, tone) {
+    if (!el) return;
+    el.textContent = text;
+    el.className = "ca-badge ca-badge-" + (tone || "muted");
+  }
+
+  function setPillTone(el, text, tone) {
+    if (!el) return;
+    el.textContent = text;
+    el.className = "ca-pill ca-pill-" + (tone || "neutral");
+  }
+
+  function tierLabel(tier) {
+    if (tier === "high_priority") return "高優先";
+    if (tier === "medium") return "中度";
+    return "常規";
+  }
+
+  function deriveLeadId(item) {
+    if (item && item.lead && item.lead.lead_id) {
+      return item.lead.lead_id;
+    }
+    if (item && item.lead_id) {
+      return item.lead_id;
+    }
+    if (item && item.intake_id && item.intake_id.startsWith("CA-")) {
+      return "LEAD-" + item.intake_id.slice(3);
+    }
+    return null;
+  }
+
+  function syncLeadForm(item) {
+    const lead = (item && item.lead) || {};
+    activeLeadId = deriveLeadId(item);
+    if (leadStatusSelect) {
+      leadStatusSelect.value = lead.lead_status || "new";
+    }
+    if (crmChartInput) {
+      crmChartInput.value = lead.crm_chart_no || "";
+    }
+    if (cloudPatientInput) {
+      cloudPatientInput.value = lead.cloud_patient_id || "";
+    }
+    const isSelfpay = Boolean(lead.is_selfpay_patient);
+    if (isSelfpayCheckbox) {
+      isSelfpayCheckbox.checked = isSelfpay;
+    }
+    if (dtBackupBtn) {
+      dtBackupBtn.disabled = !isSelfpay;
+    }
+  }
+
+  function buildKpiBox(label, value, sub) {
+    const box = createEl("div", "ca-kpi-box");
+    box.appendChild(createEl("div", "ca-kpi-label", label));
+    box.appendChild(createEl("div", "ca-kpi-value", value));
+    if (sub) {
+      box.appendChild(createEl("div", "ca-kpi-sub", sub));
+    }
+    return box;
+  }
+
+  function buildReconTile(title, items, countOverride, dangerThreshold) {
+    const tile = createEl("div", "ca-recon-tile");
+    const head = createEl("div", "ca-recon-tile-head");
+    head.appendChild(createEl("span", "", title));
+    const count = countOverride !== undefined ? countOverride : items.length;
+    let countCls = "ca-recon-count";
+    if (count > 0) {
+      countCls += dangerThreshold ? " ca-recon-count-danger" : " ca-recon-count-warn";
+    }
+    head.appendChild(createEl("span", countCls, count + " 項"));
+    tile.appendChild(head);
+
+    if (items.length > 0) {
+      const ul = createEl("ul", "ca-recon-list");
+      for (const entry of items.slice(0, 4)) {
+        const text = typeof entry === "string"
+          ? entry
+          : (entry.detail || entry.summary || entry.name || entry.code || entry.substance || JSON.stringify(entry));
+        ul.appendChild(createEl("li", "", text));
+      }
+      tile.appendChild(ul);
+    } else {
+      tile.appendChild(createEl("div", "ca-kpi-sub", count > 0 ? "原始明細已於看診後清除" : "無異常差異"));
+    }
+    return tile;
+  }
+
   function renderDetail(item) {
     const container = createEl("div", "");
     const profile = item.patient_profile || {};
     const score = item.score || {};
+    const recon = item.reconciliation || {};
+    const lead = item.lead || {};
 
-    const headerSec = createEl("div", "ca-detail-section");
-    headerSec.appendChild(createEl("h3", "", "病患與評分摘要"));
-    const infoList = createEl("ul", "ca-detail-list");
-    infoList.appendChild(createEl("li", "", "Intake ID: " + item.intake_id));
-    infoList.appendChild(createEl("li", "", "姓名: " + (profile.name || "未提供")));
-    infoList.appendChild(createEl("li", "", "病歷號: " + (item.chart_no || "無") + " (" + item.identity_type + ")"));
-    infoList.appendChild(createEl("li", "", "總分: " + score.total_score + " (" + score.tier + ")"));
-    infoList.appendChild(createEl("li", "", "來診次數: " + score.visit_count));
-    headerSec.appendChild(infoList);
-    container.appendChild(headerSec);
+    if (activePatientPill) {
+      const nameLabel = (profile.name || "未命名") + " ・ " + (item.chart_no || item.intake_id);
+      setBadgeTone(activePatientPill, nameLabel, "teal");
+    }
 
-    const diagSec = createEl("div", "ca-detail-section");
-    diagSec.appendChild(createEl("h3", "", "常見診斷碼"));
-    const diagList = createEl("ul", "ca-detail-list");
+    // 1. KPI Summary Strip
+    const kpiGrid = createEl("div", "ca-kpi-grid");
+    kpiGrid.appendChild(
+      buildKpiBox(
+        "臨床總分與分級",
+        (score.total_score !== undefined ? score.total_score : 0) + " 分",
+        tierLabel(score.tier) + " (" + (score.tier || "routine") + ")"
+      )
+    );
+    kpiGrid.appendChild(
+      buildKpiBox(
+        "本院來診次數",
+        (score.visit_count !== undefined ? score.visit_count : 0) + " 次",
+        "身分軌：" + (item.identity_type || "chart_no")
+      )
+    );
+    const purged = Boolean(item.cloud_purged_at || recon.purged);
+    kpiGrid.appendChild(
+      buildKpiBox(
+        "健保雲端紀錄",
+        purged ? "已自動清除" : "已載入待診",
+        purged ? "零殘留保護完成" : "看診完成後自動銷毀"
+      )
+    );
+    const grade = lead.acceptance_grade || (item.acceptance && item.acceptance.grade) || "-";
+    const leadStatus = lead.lead_status || "new";
+    kpiGrid.appendChild(
+      buildKpiBox(
+        "自費跟進狀態",
+        grade !== "-" ? ("等級 " + grade) : leadStatus,
+        "Lead：" + (activeLeadId || "未建立")
+      )
+    );
+    container.appendChild(kpiGrid);
+
+    // 2. Two-Column Clinical Detail + 4-Way Reconciliation
+    const cols = createEl("div", "ca-detail-columns");
+    const leftCol = createEl("div", "");
+    const rightCol = createEl("div", "");
+
+    // Top Diagnoses Chips
+    const diagBlock = createEl("div", "ca-detail-block");
     const diags = score.top_diagnoses || [];
+    const diagHead = createEl("h3", "", "常見診斷碼");
+    diagHead.appendChild(createEl("span", "ca-kpi-sub", diags.length + " 筆"));
+    diagBlock.appendChild(diagHead);
     if (diags.length === 0) {
-      diagList.appendChild(createEl("li", "", "無診斷紀錄"));
+      diagBlock.appendChild(createEl("div", "ca-kpi-sub", "無過往診斷紀錄"));
     } else {
+      const chips = createEl("div", "ca-chip-list");
       for (const d of diags) {
-        diagList.appendChild(
-          createEl("li", "", d.code + " " + (d.name_cn || "") + " × " + d.count)
-        );
+        const chip = createEl("span", "ca-chip");
+        chip.appendChild(createEl("span", "ca-chip-code", d.code || ""));
+        chip.appendChild(createEl("span", "", (d.name_cn || "") + " ×" + (d.count || 1)));
+        chips.appendChild(chip);
       }
+      diagBlock.appendChild(chips);
     }
-    diagSec.appendChild(diagList);
-    container.appendChild(diagSec);
+    leftCol.appendChild(diagBlock);
 
-    const flagSec = createEl("div", "ca-detail-section");
-    flagSec.appendChild(createEl("h3", "", "健保雲端紅旗指標"));
-    const flagList = createEl("ul", "ca-detail-list");
+    // Red Flags
+    const flagBlock = createEl("div", "ca-detail-block");
     const flags = score.red_flags || [];
+    const flagHead = createEl("h3", "", "健保雲端紅旗指標");
+    flagHead.appendChild(createEl("span", "ca-kpi-sub", flags.length + " 項"));
+    flagBlock.appendChild(flagHead);
     if (flags.length === 0) {
-      flagList.appendChild(createEl("li", "", "無紅旗指標"));
+      flagBlock.appendChild(createEl("div", "ca-kpi-sub", "目前無紅旗警示指標"));
     } else {
+      const stack = createEl("div", "ca-alert-stack");
       for (const f of flags) {
-        flagList.appendChild(
-          createEl("li", "", "[" + f.severity + "] " + f.detail + " (+" + f.points + ")")
+        const sev = String(f.severity || "info").toLowerCase();
+        const itemEl = createEl(
+          "div",
+          "ca-alert-item ca-alert-" + sev,
+          "[" + (f.severity || "info") + "] " + (f.detail || "") + " (+" + (f.points || 0) + ")"
         );
+        stack.appendChild(itemEl);
+      }
+      flagBlock.appendChild(stack);
+    }
+    leftCol.appendChild(flagBlock);
+
+    // 4-Way Cloud Reconciliation (Phase 3.5)
+    const reconBlock = createEl("div", "ca-detail-block");
+    const reconHead = createEl("h3", "", "外院差異比對（4 類檢核）");
+    reconHead.appendChild(createEl("span", "ca-kpi-sub", purged ? "僅留彙總計數" : "即時比對"));
+    reconBlock.appendChild(reconHead);
+
+    const reconGrid = createEl("div", "ca-recon-grid");
+    const counts = recon.counts || {};
+    const dupMeds = Array.isArray(recon.duplicate_medications) ? recon.duplicate_medications : [];
+    const unrecDiags = Array.isArray(recon.unrecorded_diagnoses) ? recon.unrecorded_diagnoses : [];
+    const overdue = Array.isArray(recon.overdue_followups) ? recon.overdue_followups : [];
+    const allergyDiffs = Array.isArray(recon.allergy_discrepancies) ? recon.allergy_discrepancies : [];
+
+    reconGrid.appendChild(
+      buildReconTile(
+        "重複用藥 (ATC5)",
+        dupMeds,
+        counts.duplicate_medications !== undefined ? counts.duplicate_medications : dupMeds.length,
+        true
+      )
+    );
+    reconGrid.appendChild(
+      buildReconTile(
+        "外院未收錄診斷",
+        unrecDiags,
+        counts.unrecorded_diagnoses !== undefined ? counts.unrecorded_diagnoses : unrecDiags.length,
+        false
+      )
+    );
+    reconGrid.appendChild(
+      buildReconTile(
+        "慢病逾期追蹤",
+        overdue,
+        counts.overdue_followups !== undefined ? counts.overdue_followups : overdue.length,
+        false
+      )
+    );
+    reconGrid.appendChild(
+      buildReconTile(
+        "過敏紀錄差異",
+        allergyDiffs,
+        counts.allergy_discrepancies !== undefined ? counts.allergy_discrepancies : allergyDiffs.length,
+        true
+      )
+    );
+    reconBlock.appendChild(reconGrid);
+    rightCol.appendChild(reconBlock);
+
+    cols.appendChild(leftCol);
+    cols.appendChild(rightCol);
+    container.appendChild(cols);
+
+    detailEl.classList.remove("ca-detail-empty");
+    detailEl.replaceChildren(container);
+  }
+
+  function highlightActiveCard() {
+    const cards = listEl.querySelectorAll(".ca-intake-card");
+    for (const c of cards) {
+      if (c.dataset.intakeId === activeIntakeId) {
+        c.classList.add("is-active");
+      } else {
+        c.classList.remove("is-active");
       }
     }
-    flagSec.appendChild(flagList);
-    container.appendChild(flagSec);
-
-    detailEl.replaceChildren(container);
   }
 
   async function loadDetail(intakeId) {
@@ -103,42 +323,71 @@
       const resp = await fetch("/api/clinic-assist/pre-intakes/" + encodeURIComponent(intakeId));
       const data = await resp.json();
       if (!resp.ok || !data.item) {
-        detailEl.replaceChildren(createEl("div", "ca-detail-empty", data.error || "載入詳情失敗"));
+        detailEl.classList.add("ca-detail-empty");
+        detailEl.replaceChildren(createEl("div", "", data.error || "載入詳情失敗"));
         return;
       }
+      syncLeadForm(data.item);
       renderDetail(data.item);
     } catch (err) {
-      detailEl.replaceChildren(createEl("div", "ca-detail-empty", "連線錯誤: " + err.message));
+      detailEl.classList.add("ca-detail-empty");
+      detailEl.replaceChildren(createEl("div", "", "連線錯誤: " + err.message));
     }
   }
 
   function renderList(items) {
-    countBadge.textContent = items.length + " 筆";
-    if (items.length === 0) {
+    const keyword = searchInput ? searchInput.value.trim().toLowerCase() : "";
+    const filtered = keyword
+      ? items.filter(function (item) {
+          const profile = item.patient_profile || {};
+          const hay = [
+            profile.name || "",
+            item.chart_no || "",
+            item.intake_id || "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          return hay.indexOf(keyword) !== -1;
+        })
+      : items;
+
+    countBadge.textContent = filtered.length + " 筆";
+    if (filtered.length === 0) {
       listEl.replaceChildren(createEl("div", "ca-detail-empty", "目前無符合條件之候診資料"));
       return;
     }
 
     const frag = document.createDocumentFragment();
-    for (const item of items) {
-      const card = createEl("div", "ca-intake-card");
+    for (const item of filtered) {
       const profile = item.patient_profile || {};
       const score = item.score || {};
+      const tier = score.tier || "routine";
+
+      const card = createEl("div", "ca-intake-card ca-card-" + tier);
+      card.dataset.intakeId = item.intake_id;
+      if (item.intake_id === activeIntakeId) {
+        card.classList.add("is-active");
+      }
 
       const top = createEl("div", "ca-card-top");
-      top.appendChild(createEl("span", "", (profile.name || "未命名") + " (" + (item.chart_no || item.intake_id) + ")"));
-      top.appendChild(createEl("span", "ca-tier-" + (score.tier || "routine"), score.total_score + " 分"));
+      const nameWrap = createEl("div", "ca-card-name", profile.name || "未命名");
+      top.appendChild(nameWrap);
+      top.appendChild(createEl("span", "ca-tier-" + tier, (score.total_score || 0) + " 分"));
       card.appendChild(top);
+
+      card.appendChild(createEl("div", "ca-card-chart", item.chart_no || item.intake_id));
 
       const meta = createEl(
         "div",
         "ca-card-meta",
-        "分級: " + score.tier + " | 來診: " + score.visit_count + " | 狀態: " + item.status
+        tierLabel(tier) + " ・ 來診 " + (score.visit_count || 0) + " 次 ・ " + (item.status || "ready")
       );
       card.appendChild(meta);
 
       card.addEventListener("click", function () {
         activeIntakeId = item.intake_id;
+        activeLeadId = deriveLeadId(item);
+        highlightActiveCard();
         loadDetail(item.intake_id);
       });
       frag.appendChild(card);
@@ -162,15 +411,66 @@
         statusBanner.textContent = "載入失敗: " + (data.error || resp.status);
         return;
       }
+      allItems = data.items || [];
       statusBanner.textContent = "最後更新: " + new Date().toLocaleTimeString("zh-TW");
-      renderList(data.items || []);
+      renderList(allItems);
     } catch (err) {
       statusBanner.textContent = "連線錯誤: " + err.message;
     }
   }
 
+  function renderConsultAdvice(data) {
+    const wrap = createEl("div", "ca-alert-stack");
+    wrap.appendChild(createEl("div", "ca-kpi-sub", "Consult ID: " + (data.consult_id || "-")));
+
+    const advice = data.advice || {};
+    if (data.cloud_records_purged || advice.cloud_records_purged) {
+      wrap.appendChild(
+        createEl(
+          "div",
+          "ca-alert-item ca-alert-warning",
+          "注意：此病患健保雲端過敏／用藥明細已於前次看診後自動清除，請務必口頭覆核過敏史。"
+        )
+      );
+    }
+
+    const alerts = advice.safety_alerts || [];
+    if (alerts.length === 0) {
+      wrap.appendChild(createEl("div", "ca-alert-item ca-alert-info", "安全檢查：無過敏或交互作用衝突警示。"));
+    } else {
+      for (const a of alerts) {
+        const sev = String(a.severity || "warning").toLowerCase();
+        wrap.appendChild(
+          createEl(
+            "div",
+            "ca-alert-item ca-alert-" + sev,
+            "[" + (a.severity || "warning") + "] " + (a.message || a.detail || JSON.stringify(a))
+          )
+        );
+      }
+    }
+
+    const pre = advice.presubmission || [];
+    if (pre.length > 0) {
+      for (const p of pre) {
+        wrap.appendChild(
+          createEl(
+            "div",
+            "ca-alert-item ca-alert-info",
+            "健保事前預審：" + (p.message || p.detail || p.rule || JSON.stringify(p))
+          )
+        );
+      }
+    } else {
+      wrap.appendChild(createEl("div", "ca-kpi-sub", "事前預審筆數：0 筆"));
+    }
+
+    consultAdviceEl.classList.remove("ca-detail-empty");
+    consultAdviceEl.replaceChildren(wrap);
+  }
+
   async function runAdvise() {
-    consultStateBadge.textContent = "計算中...";
+    setBadgeTone(consultStateBadge, "計算中...", "warn");
     backfillBtn.disabled = true;
     try {
       const resp = await fetch("/api/clinic-assist/consult/advise", {
@@ -189,26 +489,19 @@
       });
       const data = await resp.json();
       if (!resp.ok) {
-        consultStateBadge.textContent = "錯誤";
-        consultAdviceEl.replaceChildren(createEl("div", "ca-detail-empty", data.error || "輔助失敗"));
+        setBadgeTone(consultStateBadge, "錯誤", "danger");
+        consultAdviceEl.classList.add("ca-detail-empty");
+        consultAdviceEl.replaceChildren(createEl("div", "", data.error || "輔助失敗"));
         return;
       }
       activeConsultId = data.consult_id;
-      consultStateBadge.textContent = data.state;
+      setBadgeTone(consultStateBadge, data.state || "advised", "ok");
       backfillBtn.disabled = false;
-
-      const box = createEl("div", "ca-detail-section");
-      box.appendChild(createEl("h3", "", "Consult ID: " + data.consult_id));
-      const ul = createEl("ul", "ca-detail-list");
-      const alerts = (data.advice && data.advice.safety_alerts) || [];
-      ul.appendChild(createEl("li", "", "安全警示筆數: " + alerts.length));
-      const pre = (data.advice && data.advice.presubmission) || [];
-      ul.appendChild(createEl("li", "", "事前預審筆數: " + pre.length));
-      box.appendChild(ul);
-      consultAdviceEl.replaceChildren(box);
+      renderConsultAdvice(data);
     } catch (err) {
-      consultStateBadge.textContent = "連線錯誤";
-      consultAdviceEl.replaceChildren(createEl("div", "ca-detail-empty", err.message));
+      setBadgeTone(consultStateBadge, "連線錯誤", "danger");
+      consultAdviceEl.classList.add("ca-detail-empty");
+      consultAdviceEl.replaceChildren(createEl("div", "", err.message));
     }
   }
 
@@ -218,59 +511,38 @@
     }
     const machineId = (machineIdEl.value || "").trim();
     if (!machineId) {
-      consultStateBadge.textContent = "請輸入 Machine ID";
+      setBadgeTone(consultStateBadge, "請輸入 Machine ID", "warn");
       return;
     }
-    consultStateBadge.textContent = "派發中...";
+    setBadgeTone(consultStateBadge, "派發中...", "warn");
     try {
-      const resp = await fetch("/api/clinic-assist/consults/" + encodeURIComponent(activeConsultId) + "/backfill", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          target_machine_id: machineId,
-          confirmed: {
-            soap: {
-              S: soapSEl.value,
-              O: soapOEl.value,
-              A: soapAEl.value,
-              P: soapPEl.value,
+      const resp = await fetch(
+        "/api/clinic-assist/consults/" + encodeURIComponent(activeConsultId) + "/backfill",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            target_machine_id: machineId,
+            confirmed: {
+              soap: {
+                S: soapSEl.value,
+                O: soapOEl.value,
+                A: soapAEl.value,
+                P: soapPEl.value,
+              },
             },
-          },
-        }),
-      });
+          }),
+        }
+      );
       const data = await resp.json();
       if (!resp.ok) {
-        consultStateBadge.textContent = "回填失敗: " + (data.error || resp.status);
+        setBadgeTone(consultStateBadge, "回填失敗: " + (data.error || resp.status), "danger");
         return;
       }
-      consultStateBadge.textContent = data.state + " (" + data.his_job_id + ")";
+      setBadgeTone(consultStateBadge, data.state + " (" + data.his_job_id + ")", "ok");
     } catch (err) {
-      consultStateBadge.textContent = "連線錯誤: " + err.message;
+      setBadgeTone(consultStateBadge, "連線錯誤", "danger");
     }
-  }
-
-  dateInput.value = todayTaipeiISO();
-  refreshBtn.addEventListener("click", loadList);
-  tierSelect.addEventListener("change", loadList);
-  dateInput.addEventListener("change", loadList);
-  adviseBtn.addEventListener("click", runAdvise);
-  backfillBtn.addEventListener("click", runBackfill);
-
-  // Phase 3: Self-pay analysis, lead update, doctor-toolbox backup, and CRM sync
-  var selfpayAnalyzeBtn = document.getElementById("ca-selfpay-analyze-btn");
-  var dtBackupBtn = document.getElementById("ca-dt-backup-btn");
-  var crmIntakeBtn = document.getElementById("ca-crm-intake-btn");
-  var crmPreschedBtn = document.getElementById("ca-crm-presched-btn");
-  var leadSaveBtn = document.getElementById("ca-lead-save-btn");
-  var isSelfpayCheckbox = document.getElementById("ca-is-selfpay-checkbox");
-  var syncBadge = document.getElementById("ca-sync-status-badge");
-  var analysisBox = document.getElementById("ca-selfpay-analysis-result");
-  var reviewLinkBox = document.getElementById("ca-crm-review-link-box");
-
-  if (isSelfpayCheckbox && dtBackupBtn) {
-    isSelfpayCheckbox.addEventListener("change", function () {
-      dtBackupBtn.disabled = !isSelfpayCheckbox.checked;
-    });
   }
 
   function renderSafeReviewUrl(reviewUrl) {
@@ -278,7 +550,7 @@
     reviewLinkBox.replaceChildren();
     if (!reviewUrl || typeof reviewUrl !== "string") return;
     if (!reviewUrl.startsWith("/board?draftId=")) return;
-    var link = document.createElement("a");
+    const link = document.createElement("a");
     link.href = reviewUrl;
     link.textContent = "開啟 CRM 預排草稿 (" + reviewUrl + ")";
     link.target = "_blank";
@@ -286,103 +558,169 @@
     reviewLinkBox.appendChild(link);
   }
 
+  function renderSelfpayAnalysis(ana) {
+    const wrap = createEl("div", "");
+    const grade = ana.estimated_tier || "C";
+
+    const head = createEl("div", "ca-selfpay-head");
+    head.appendChild(createEl("span", "ca-grade-badge ca-grade-" + grade, "自費接受度等級 " + grade));
+    if (ana.acceptance_score !== undefined) {
+      head.appendChild(createEl("span", "ca-kpi-sub", "評估分數：" + ana.acceptance_score));
+    }
+    wrap.appendChild(head);
+
+    const recs = ana.recommended_items || ana.recommendations || [];
+    if (Array.isArray(recs) && recs.length > 0) {
+      const chipList = createEl("div", "ca-chip-list");
+      for (const r of recs) {
+        const title = typeof r === "string" ? r : (r.title || r.name || r.item_code || "");
+        const price = typeof r === "object" && r.unit_price ? " NT$" + r.unit_price : "";
+        chipList.appendChild(createEl("span", "ca-chip", title + price));
+      }
+      wrap.appendChild(chipList);
+    }
+
+    const scripts = createEl("div", "ca-script-grid");
+    const docCard = createEl("div", "ca-script-card");
+    docCard.appendChild(createEl("h4", "", "醫師診間溝通話術"));
+    docCard.appendChild(createEl("p", "", ana.physician_script || "無建議話術"));
+    scripts.appendChild(docCard);
+
+    const counterCard = createEl("div", "ca-script-card");
+    counterCard.appendChild(createEl("h4", "", "櫃檯／個管師跟進話術"));
+    counterCard.appendChild(createEl("p", "", ana.counter_script || "無建議話術"));
+    scripts.appendChild(counterCard);
+
+    wrap.appendChild(scripts);
+    analysisBox.classList.remove("ca-detail-empty");
+    analysisBox.replaceChildren(wrap);
+  }
+
+  if (isSelfpayCheckbox && dtBackupBtn) {
+    isSelfpayCheckbox.addEventListener("change", function () {
+      dtBackupBtn.disabled = !isSelfpayCheckbox.checked;
+    });
+  }
+
   if (selfpayAnalyzeBtn && analysisBox) {
     selfpayAnalyzeBtn.addEventListener("click", async function () {
-      if (!selectedIntakeId) return;
-      analysisBox.textContent = "分析中...";
+      if (!activeIntakeId) {
+        analysisBox.classList.add("ca-detail-empty");
+        analysisBox.replaceChildren(createEl("div", "", "請先從左側點選一位候診病患"));
+        return;
+      }
+      analysisBox.classList.add("ca-detail-empty");
+      analysisBox.replaceChildren(createEl("div", "", "自費分析運算中..."));
       try {
-        var resp = await fetch("/api/clinic-assist/selfpay/analyze", {
+        const resp = await fetch("/api/clinic-assist/selfpay/analyze", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ intake_id: selectedIntakeId }),
+          body: JSON.stringify({ intake_id: activeIntakeId }),
         });
-        var data = await resp.json();
+        const data = await resp.json();
         if (!resp.ok) {
-          analysisBox.textContent = "分析失敗: " + (data.error || resp.status);
+          analysisBox.replaceChildren(createEl("div", "", "分析失敗: " + (data.error || resp.status)));
           return;
         }
-        var ana = data.analysis || {};
-        analysisBox.textContent =
-          "等級 " + (ana.estimated_tier || "-") +
-          "｜醫師話術：" + (ana.physician_script || "") +
-          "｜櫃檯話術：" + (ana.counter_script || "");
-      } catch (err) {
-        analysisBox.textContent = "分析請求失敗";
+        renderSelfpayAnalysis(data.analysis || {});
+      } catch (_err) {
+        analysisBox.replaceChildren(createEl("div", "", "分析請求失敗"));
       }
     });
   }
 
   if (leadSaveBtn && syncBadge) {
     leadSaveBtn.addEventListener("click", async function () {
-      if (!selectedLeadId) return;
-      var statusEl = document.getElementById("ca-lead-status-select");
-      var crmChartEl = document.getElementById("ca-crm-chart-no");
-      var cloudIdEl = document.getElementById("ca-cloud-patient-id");
+      if (!activeLeadId) {
+        setBadgeTone(syncBadge, "請先選取病患", "warn");
+        return;
+      }
       try {
-        var resp = await fetch("/api/clinic-assist/leads/" + encodeURIComponent(selectedLeadId), {
+        const resp = await fetch("/api/clinic-assist/leads/" + encodeURIComponent(activeLeadId), {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             is_selfpay_patient: isSelfpayCheckbox && isSelfpayCheckbox.checked ? 1 : 0,
-            lead_status: statusEl ? statusEl.value : "new",
-            crm_chart_no: crmChartEl ? crmChartEl.value.trim() || null : null,
-            cloud_patient_id: cloudIdEl ? cloudIdEl.value.trim() || null : null,
+            lead_status: leadStatusSelect ? leadStatusSelect.value : "new",
+            crm_chart_no: crmChartInput ? crmChartInput.value.trim() || null : null,
+            cloud_patient_id: cloudPatientInput ? cloudPatientInput.value.trim() || null : null,
           }),
         });
-        var data = await resp.json();
-        syncBadge.textContent = resp.ok ? "已儲存設定" : ("儲存失敗: " + (data.error || resp.status));
-      } catch (err) {
-        syncBadge.textContent = "儲存請求失敗";
+        const data = await resp.json();
+        if (resp.ok) {
+          setBadgeTone(syncBadge, "已儲存設定", "ok");
+        } else {
+          setBadgeTone(syncBadge, "儲存失敗: " + (data.error || resp.status), "danger");
+        }
+      } catch (_err) {
+        setBadgeTone(syncBadge, "儲存請求失敗", "danger");
       }
     });
   }
 
   if (dtBackupBtn && syncBadge) {
     dtBackupBtn.addEventListener("click", async function () {
-      if (!selectedLeadId) return;
+      if (!activeLeadId) {
+        setBadgeTone(syncBadge, "請先選取病患", "warn");
+        return;
+      }
       try {
-        var resp = await fetch("/api/clinic-assist/sync/doctor-toolbox/backup", {
+        const resp = await fetch("/api/clinic-assist/sync/doctor-toolbox/backup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ lead_id: selectedLeadId }),
+          body: JSON.stringify({ lead_id: activeLeadId }),
         });
-        var data = await resp.json();
-        syncBadge.textContent = resp.ok ? ("備份狀態: " + (data.status || "ok")) : ("備份失敗: " + (data.error || resp.status));
-      } catch (err) {
-        syncBadge.textContent = "備份請求失敗";
+        const data = await resp.json();
+        if (resp.ok) {
+          setBadgeTone(syncBadge, "備份狀態: " + (data.status || "ok"), "ok");
+        } else {
+          setBadgeTone(syncBadge, "備份失敗: " + (data.error || resp.status), "danger");
+        }
+      } catch (_err) {
+        setBadgeTone(syncBadge, "備份請求失敗", "danger");
       }
     });
   }
 
   if (crmIntakeBtn && syncBadge) {
     crmIntakeBtn.addEventListener("click", async function () {
-      if (!selectedLeadId) return;
+      if (!activeLeadId) {
+        setBadgeTone(syncBadge, "請先選取病患", "warn");
+        return;
+      }
       try {
-        var resp = await fetch("/api/clinic-assist/sync/crm/intake", {
+        const resp = await fetch("/api/clinic-assist/sync/crm/intake", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            lead_id: selectedLeadId,
+            lead_id: activeLeadId,
             facts: { anatomyRegion: "EXTREMITIES_MSK", specialty: "WESTERN" },
           }),
         });
-        var data = await resp.json();
-        syncBadge.textContent = resp.ok ? ("CRM Intake: " + (data.status || "ok")) : ("CRM 失敗: " + (data.error || resp.status));
-      } catch (err) {
-        syncBadge.textContent = "CRM Intake 請求失敗";
+        const data = await resp.json();
+        if (resp.ok) {
+          setBadgeTone(syncBadge, "CRM Intake: " + (data.status || "ok"), "ok");
+        } else {
+          setBadgeTone(syncBadge, "CRM 失敗: " + (data.error || resp.status), "danger");
+        }
+      } catch (_err) {
+        setBadgeTone(syncBadge, "CRM Intake 請求失敗", "danger");
       }
     });
   }
 
   if (crmPreschedBtn && syncBadge) {
     crmPreschedBtn.addEventListener("click", async function () {
-      if (!selectedLeadId) return;
+      if (!activeLeadId) {
+        setBadgeTone(syncBadge, "請先選取病患", "warn");
+        return;
+      }
       try {
-        var resp = await fetch("/api/clinic-assist/sync/crm/preschedule", {
+        const resp = await fetch("/api/clinic-assist/sync/crm/preschedule", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            lead_id: selectedLeadId,
+            lead_id: activeLeadId,
             spec: {
               sourceChannel: "ELC_DESKTOP_UIA",
               triggerMode: "MANUAL_ASSIST",
@@ -393,13 +731,17 @@
             },
           }),
         });
-        var data = await resp.json();
-        syncBadge.textContent = resp.ok ? ("預排草稿: " + (data.status || "ok")) : ("預排失敗: " + (data.error || resp.status));
+        const data = await resp.json();
+        if (resp.ok) {
+          setBadgeTone(syncBadge, "預排草稿: " + (data.status || "ok"), "ok");
+        } else {
+          setBadgeTone(syncBadge, "預排失敗: " + (data.error || resp.status), "danger");
+        }
         if (data.reviewUrl) {
           renderSafeReviewUrl(data.reviewUrl);
         }
-      } catch (err) {
-        syncBadge.textContent = "CRM 預排請求失敗";
+      } catch (_err) {
+        setBadgeTone(syncBadge, "CRM 預排請求失敗", "danger");
       }
     });
   }
@@ -411,24 +753,92 @@
       try {
         const res = await fetch("/api/clinic-assist/nhi6/health");
         const data = await res.json();
-        nhi6El.textContent = data.reachable
-          ? "健保 6.0：已連線"
-          : (data.enabled ? "健保 6.0：未連線" : "健保 6.0：停用");
+        if (data.reachable) {
+          setPillTone(nhi6El, "健保 6.0：已連線", "ok");
+        } else if (data.enabled) {
+          setPillTone(nhi6El, "健保 6.0：未連線", "warn");
+        } else {
+          setPillTone(nhi6El, "健保 6.0：停用", "neutral");
+        }
       } catch (_e) {
-        nhi6El.textContent = "健保 6.0：讀取失敗";
+        setPillTone(nhi6El, "健保 6.0：讀取失敗", "danger");
       }
     }
     if (catEl) {
       try {
         const res = await fetch("/api/clinic-assist/catalog/selfpay");
         const data = await res.json();
-        catEl.textContent = "自費目錄：" + String(data.count || 0) + " 項";
+        setPillTone(catEl, "自費目錄：" + String(data.count || 0) + " 項", "ok");
       } catch (_e) {
-        catEl.textContent = "自費目錄：讀取失敗";
+        setPillTone(catEl, "自費目錄：讀取失敗", "danger");
       }
     }
   }
 
+  async function loadPhase7LearningStatus() {
+    if (!learningStatusEl) return;
+    try {
+      const res = await fetch("/api/clinic-assist/learning/summary");
+      const data = await res.json();
+      if (!res.ok) {
+        setPillTone(learningStatusEl, "自學習：待就緒", "neutral");
+        return;
+      }
+      const total = data.total_events || 0;
+      const active = data.active_model;
+      if (active && active.version) {
+        setPillTone(learningStatusEl, "自學習：" + active.version + "（" + total + " 筆）", "ok");
+      } else {
+        setPillTone(learningStatusEl, "自學習：冷啟動（" + total + " 筆）", "neutral");
+      }
+    } catch (_e) {
+      setPillTone(learningStatusEl, "自學習：無法讀取", "warn");
+    }
+  }
+
+  if (learningTrainBtn) {
+    learningTrainBtn.addEventListener("click", async function () {
+      learningTrainBtn.disabled = true;
+      setPillTone(learningStatusEl, "自學習：啟動背景訓練...", "warn");
+      try {
+        const res = await fetch("/api/clinic-assist/learning/train", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        const data = await res.json();
+        if (res.status === 202) {
+          setPillTone(learningStatusEl, "自學習：訓練排程中 (" + (data.job_id || "job") + ")", "ok");
+        } else if (res.status === 409) {
+          setPillTone(learningStatusEl, "自學習：已有訓練進行中", "warn");
+        } else {
+          setPillTone(learningStatusEl, "自學習：" + (data.error || res.status), "danger");
+        }
+      } catch (_e) {
+        setPillTone(learningStatusEl, "自學習：訓練觸發失敗", "danger");
+      } finally {
+        learningTrainBtn.disabled = false;
+      }
+    });
+  }
+
+  dateInput.value = todayTaipeiISO();
+  refreshBtn.addEventListener("click", function () {
+    loadList();
+    loadPhase4Status();
+    loadPhase7LearningStatus();
+  });
+  tierSelect.addEventListener("change", loadList);
+  dateInput.addEventListener("change", loadList);
+  if (searchInput) {
+    searchInput.addEventListener("input", function () {
+      renderList(allItems);
+    });
+  }
+  adviseBtn.addEventListener("click", runAdvise);
+  backfillBtn.addEventListener("click", runBackfill);
+
   loadList();
   loadPhase4Status();
+  loadPhase7LearningStatus();
 })();
