@@ -347,6 +347,36 @@ CREATE INDEX IF NOT EXISTS idx_ca_leads_status
     ON clinic_assist_selfpay_leads (lead_status, is_selfpay_patient)
 """
 
+SCHEMA_CLINIC_ASSIST_SELFPAY_OUTCOMES = """
+CREATE TABLE IF NOT EXISTS clinic_assist_selfpay_outcomes (
+    outcome_id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    patient_key TEXT NOT NULL,
+    lead_id TEXT,
+    crm_chart_no TEXT NOT NULL,
+    outcome_type TEXT NOT NULL,
+    amount_ntd INTEGER NOT NULL DEFAULT 0,
+    occurred_at TEXT NOT NULL,
+    source_system TEXT NOT NULL DEFAULT 'crm_schedule',
+    note TEXT,
+    raw_payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(clinic_id, idempotency_key)
+)
+"""
+
+SCHEMA_INDEX_CA_OUTCOMES_PATIENT_OCCURRED = """
+CREATE INDEX IF NOT EXISTS idx_ca_outcomes_patient_occurred
+    ON clinic_assist_selfpay_outcomes (patient_key, occurred_at DESC)
+"""
+
+SCHEMA_INDEX_CA_OUTCOMES_LEAD = """
+CREATE INDEX IF NOT EXISTS idx_ca_outcomes_lead
+    ON clinic_assist_selfpay_outcomes (lead_id)
+"""
+
 SCHEMA_CLINIC_ASSIST_CONSULTS = """
 CREATE TABLE IF NOT EXISTS clinic_assist_consults (
     consult_id TEXT PRIMARY KEY,
@@ -537,6 +567,9 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_INDEX_CA_SCORES_TIER_SCORE)
         conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_LEADS)
         conn.execute(SCHEMA_INDEX_CA_LEADS_STATUS)
+        conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_OUTCOMES)
+        conn.execute(SCHEMA_INDEX_CA_OUTCOMES_PATIENT_OCCURRED)
+        conn.execute(SCHEMA_INDEX_CA_OUTCOMES_LEAD)
         conn.execute(SCHEMA_CLINIC_ASSIST_CONSULTS)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_INTAKE_DATE)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_STATE_JOB)
@@ -584,6 +617,13 @@ def init_schema(db_path: str) -> None:
             conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN latest_analysis_id TEXT")
         if "crm_chart_no" not in ca_leads_cols:
             conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN crm_chart_no TEXT")
+        if "clinic_id" not in ca_leads_cols:
+            conn.execute(
+                "ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN clinic_id TEXT NOT NULL DEFAULT 'default'"
+            )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_ca_leads_clinic_crm_chart ON clinic_assist_selfpay_leads (clinic_id, crm_chart_no)"
+        )
 
         # 冪等遷移：統一 lead_status 預設值為 'new'
         conn.execute(

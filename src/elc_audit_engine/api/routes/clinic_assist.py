@@ -709,3 +709,37 @@ def api_clinic_assist_pre_intake_fhir():
         return jsonify(result), 200
     except (FhirBundleError, ValidationError) as exc:
         return jsonify({"status": "error", "error": str(exc)}), 400
+
+
+@bp.post("/api/clinic-assist/webhooks/crm/outcome")
+def post_crm_outcome_webhook() -> Any:
+    """Receive signed CRMschdule selfpay outcome webhook (64KB stream cap + HMAC + Zero PHI)."""
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_hmac_secrets_map
+    from src.clinic_assist.outcome_service import OutcomeError, record_crm_outcome
+    from src.clinic_assist_contracts.hmac_auth import HmacAuthError, verify_hmac_request
+
+    max_bytes = 65536
+    chunks: list[bytes] = []
+    total_read = 0
+    while True:
+        chunk = request.stream.read(8192)
+        if not chunk:
+            break
+        total_read += len(chunk)
+        if total_read > max_bytes:
+            return jsonify({"status": "error", "error": "payload_too_large"}), 413
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
+
+    try:
+        secrets_map = get_hmac_secrets_map()
+        verified = verify_hmac_request(request.headers, raw_bytes, secrets_map)
+        result = record_crm_outcome(case_store().db_path, verified.payload)
+        return jsonify(result), 200
+    except HmacAuthError as exc:
+        return jsonify({"status": "error", "error": exc.error, "message": exc.message}), exc.status_code
+    except OutcomeError as exc:
+        return jsonify({"status": "error", "error": exc.error, "message": exc.message}), exc.status_code
