@@ -343,3 +343,244 @@ def post_consult_backfill(consult_id: str) -> Any:
             "already_queued": False,
         }
     ), 200
+
+
+def _load_phase3_modules() -> dict[str, Any]:
+    """Load Phase 3 ClinicAssist modules using the same sys.path resolution."""
+    _load_clinic_assist_modules()
+    from src.clinic_assist import (
+        crm_schedule_client,
+        doctor_toolbox_sync,
+        pii_sanitizer,
+        selfpay_analyzer,
+        sync_repo,
+    )
+
+    return {
+        "crm": crm_schedule_client,
+        "dt_sync": doctor_toolbox_sync,
+        "pii": pii_sanitizer,
+        "analyzer": selfpay_analyzer,
+        "sync_repo": sync_repo,
+    }
+
+
+@bp.route("/api/clinic-assist/selfpay/analyze", methods=["POST"])
+def api_clinic_assist_selfpay_analyze():
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    intake_id = str(payload.get("intake_id") or "").strip() or None
+    consult_id = str(payload.get("consult_id") or "").strip() or None
+    if not intake_id and not consult_id:
+        return jsonify({"status": "error", "error": "intake_id or consult_id is required"}), 400
+
+    mods = _load_phase3_modules()
+    analyzer = mods["analyzer"]
+    store = case_store()
+    try:
+        result = analyzer.analyze_selfpay_opportunity(
+            store.db_path,
+            intake_id=intake_id,
+            consult_id=consult_id,
+        )
+    except analyzer.IntakeNotFoundError:
+        return jsonify({"status": "error", "error": "Not found"}), 404
+    except analyzer.SelfpayAnalyzerError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+    logger.info(
+        "clinic_assist_selfpay_analyze analysis_id=%s llm_used=%s llm_degraded=%s",
+        result["analysis_id"],
+        result["llm_used"],
+        result["llm_degraded"],
+    )
+    return jsonify({"status": "ok", "analysis": result}), 200
+
+
+@bp.route("/api/clinic-assist/leads/<lead_id>", methods=["PATCH"])
+def api_clinic_assist_update_lead(lead_id: str):
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    mods = _load_phase3_modules()
+    sync_repo = mods["sync_repo"]
+    store = case_store()
+    try:
+        updated = sync_repo.update_lead(store.db_path, lead_id, payload)
+    except sync_repo.LeadNotFoundError:
+        return jsonify({"status": "error", "error": "Lead not found"}), 404
+    except ValueError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+    logger.info("clinic_assist_lead_updated lead_id=%s status=%s", lead_id, updated.get("lead_status"))
+    return jsonify({"status": "ok", "lead": updated}), 200
+
+
+@bp.route("/api/clinic-assist/sync/doctor-toolbox/backup", methods=["POST"])
+def api_clinic_assist_sync_dt_backup():
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    lead_id = str(payload.get("lead_id") or "").strip()
+    if not lead_id:
+        return jsonify({"status": "error", "error": "lead_id is required"}), 400
+    idem_key = str(payload.get("idempotency_key") or "").strip() or None
+
+    mods = _load_phase3_modules()
+    dt_sync = mods["dt_sync"]
+    sync_repo = mods["sync_repo"]
+    store = case_store()
+    try:
+        result = dt_sync.backup_selfpay_patient(
+            store.db_path,
+            lead_id=lead_id,
+            idempotency_key=idem_key,
+        )
+    except sync_repo.LeadNotFoundError:
+        return jsonify({"status": "error", "error": "Lead not found"}), 404
+    except (dt_sync.NotSelfPayPatientError, sync_repo.OutboxConflictError) as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+    logger.info("clinic_assist_dt_backup lead_id=%s status=%s", lead_id, result.get("status"))
+    return jsonify({"status": "ok", **result}), 200
+
+
+@bp.route("/api/clinic-assist/sync/crm/intake", methods=["POST"])
+def api_clinic_assist_sync_crm_intake():
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    lead_id = str(payload.get("lead_id") or "").strip() or None
+    crm_chart_no = str(payload.get("crm_chart_no") or "").strip() or None
+    facts = payload.get("facts")
+    idem_key = str(payload.get("idempotency_key") or "").strip() or None
+
+    mods = _load_phase3_modules()
+    crm = mods["crm"]
+    sync_repo = mods["sync_repo"]
+    pii = mods["pii"]
+    store = case_store()
+    try:
+        result = crm.sync_crm_intake(
+            store.db_path,
+            lead_id=lead_id,
+            crm_chart_no=crm_chart_no,
+            facts=facts,
+            idempotency_key=idem_key,
+        )
+    except sync_repo.LeadNotFoundError:
+        return jsonify({"status": "error", "error": "Lead not found"}), 404
+    except sync_repo.OutboxConflictError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 409
+    except (crm.CrmValidationError, pii.PhiViolationError, ValueError) as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+    logger.info("clinic_assist_crm_intake status=%s", result.get("status"))
+    return jsonify({"status": "ok", **result}), 200
+
+
+@bp.route("/api/clinic-assist/sync/crm/billing", methods=["POST"])
+def api_clinic_assist_sync_crm_billing():
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    lead_id = str(payload.get("lead_id") or "").strip() or None
+    crm_chart_no = str(payload.get("crm_chart_no") or "").strip() or None
+    idem_key = str(payload.get("idempotency_key") or "").strip() or None
+
+    mods = _load_phase3_modules()
+    crm = mods["crm"]
+    sync_repo = mods["sync_repo"]
+    pii = mods["pii"]
+    store = case_store()
+    try:
+        result = crm.sync_crm_billing(
+            store.db_path,
+            lead_id=lead_id,
+            crm_chart_no=crm_chart_no,
+            occurred_at=str(payload.get("occurredAt") or ""),
+            billing_type=str(payload.get("billingType") or ""),
+            anatomy_region=str(payload.get("anatomyRegion") or ""),
+            total_amount=payload.get("totalAmount"),
+            line_items=payload.get("lineItems"),
+            idempotency_key=idem_key,
+        )
+    except sync_repo.LeadNotFoundError:
+        return jsonify({"status": "error", "error": "Lead not found"}), 404
+    except sync_repo.OutboxConflictError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 409
+    except (crm.CrmValidationError, pii.PhiViolationError, ValueError) as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+    logger.info("clinic_assist_crm_billing status=%s", result.get("status"))
+    return jsonify({"status": "ok", **result}), 200
+
+
+@bp.route("/api/clinic-assist/sync/crm/preschedule", methods=["POST"])
+def api_clinic_assist_sync_crm_preschedule():
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    lead_id = str(payload.get("lead_id") or "").strip() or None
+    crm_chart_no = str(payload.get("crm_chart_no") or "").strip() or None
+    idem_key = str(payload.get("idempotency_key") or "").strip() or None
+    spec = payload.get("spec")
+
+    mods = _load_phase3_modules()
+    crm = mods["crm"]
+    sync_repo = mods["sync_repo"]
+    pii = mods["pii"]
+    store = case_store()
+    try:
+        result = crm.sync_crm_preschedule(
+            store.db_path,
+            lead_id=lead_id,
+            crm_chart_no=crm_chart_no,
+            spec=spec,
+            idempotency_key=idem_key,
+        )
+    except sync_repo.LeadNotFoundError:
+        return jsonify({"status": "error", "error": "Lead not found"}), 404
+    except sync_repo.OutboxConflictError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 409
+    except (crm.CrmValidationError, pii.PhiViolationError, ValueError) as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+    logger.info("clinic_assist_crm_preschedule status=%s", result.get("status"))
+    return jsonify({"status": "ok", **result}), 200
+
+
+@bp.route("/api/clinic-assist/sync/outbox", methods=["GET"])
+def api_clinic_assist_sync_outbox():
+    mods = _load_phase3_modules()
+    sync_repo = mods["sync_repo"]
+    store = case_store()
+    try:
+        limit = int(request.args.get("limit", "50"))
+    except ValueError:
+        return jsonify({"status": "error", "error": "Invalid limit"}), 400
+
+    rows = sync_repo.list_outbox_metadata(
+        store.db_path,
+        lead_id=request.args.get("lead_id") or None,
+        intake_id=request.args.get("intake_id") or None,
+        target_system=request.args.get("target_system") or None,
+        state=request.args.get("state") or None,
+        limit=limit,
+    )
+    return jsonify({"status": "ok", "items": rows}), 200

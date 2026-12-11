@@ -378,6 +378,72 @@ CREATE INDEX IF NOT EXISTS idx_ca_consults_state_job
 """
 
 
+SCHEMA_CLINIC_ASSIST_SELFPAY_ANALYSES = """
+CREATE TABLE IF NOT EXISTS clinic_assist_selfpay_analyses (
+    analysis_id TEXT PRIMARY KEY,
+    consult_id TEXT,
+    intake_id TEXT NOT NULL,
+    patient_key TEXT NOT NULL,
+    visit_date TEXT NOT NULL,
+    recommended_items_json TEXT NOT NULL,
+    followups_json TEXT NOT NULL,
+    physician_script TEXT NOT NULL,
+    counter_script TEXT NOT NULL,
+    estimated_tier TEXT NOT NULL,
+    context_hash TEXT NOT NULL,
+    llm_used INTEGER NOT NULL DEFAULT 0,
+    llm_degraded INTEGER NOT NULL DEFAULT 0,
+    degrade_reason TEXT,
+    model_name TEXT,
+    created_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_SELFPAY_ANALYSES_INTAKE_CREATED = """
+CREATE INDEX IF NOT EXISTS idx_ca_selfpay_analyses_intake_created
+    ON clinic_assist_selfpay_analyses (intake_id, created_at DESC)
+"""
+
+SCHEMA_INDEX_CA_SELFPAY_ANALYSES_CONSULT = """
+CREATE INDEX IF NOT EXISTS idx_ca_selfpay_analyses_consult
+    ON clinic_assist_selfpay_analyses (consult_id)
+"""
+
+SCHEMA_CLINIC_ASSIST_SYNC_OUTBOX = """
+CREATE TABLE IF NOT EXISTS clinic_assist_sync_outbox (
+    outbox_id TEXT PRIMARY KEY,
+    target_system TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    intake_id TEXT,
+    consult_id TEXT,
+    lead_id TEXT,
+    patient_key TEXT NOT NULL,
+    payload_hash TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending',
+    locked_until TEXT,
+    http_status INTEGER,
+    response_summary_json TEXT,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    sent_at TEXT,
+    UNIQUE(target_system, idempotency_key)
+)
+"""
+
+SCHEMA_INDEX_CA_SYNC_OUTBOX_STATE_LOCKED = """
+CREATE INDEX IF NOT EXISTS idx_ca_sync_outbox_state_locked
+    ON clinic_assist_sync_outbox (state, locked_until, updated_at)
+"""
+
+SCHEMA_INDEX_CA_SYNC_OUTBOX_LEAD = """
+CREATE INDEX IF NOT EXISTS idx_ca_sync_outbox_lead
+    ON clinic_assist_sync_outbox (lead_id, target_system)
+"""
+
+
 def get_connection(db_path: str) -> sqlite3.Connection:
     """建立（或開啟）SQLite 連線，回傳前確保父目錄存在。
 
@@ -433,6 +499,12 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_CLINIC_ASSIST_CONSULTS)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_INTAKE_DATE)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_STATE_JOB)
+        conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_ANALYSES)
+        conn.execute(SCHEMA_INDEX_CA_SELFPAY_ANALYSES_INTAKE_CREATED)
+        conn.execute(SCHEMA_INDEX_CA_SELFPAY_ANALYSES_CONSULT)
+        conn.execute(SCHEMA_CLINIC_ASSIST_SYNC_OUTBOX)
+        conn.execute(SCHEMA_INDEX_CA_SYNC_OUTBOX_STATE_LOCKED)
+        conn.execute(SCHEMA_INDEX_CA_SYNC_OUTBOX_LEAD)
 
         # 冪等加欄：Phase 31 his_job_id, his_machine_id
         cursor = conn.cursor()
@@ -455,6 +527,18 @@ def init_schema(db_path: str) -> None:
         presence_cols = {row[1] for row in cursor.fetchall()}
         if "vad_listening" not in presence_cols:
             conn.execute("ALTER TABLE client_presence ADD COLUMN vad_listening INTEGER NOT NULL DEFAULT 0")
+
+        # 冪等加欄：Phase 3 clinic_assist_selfpay_leads
+        cursor.execute("PRAGMA table_info(clinic_assist_selfpay_leads)")
+        ca_leads_cols = {row[1] for row in cursor.fetchall()}
+        if "cloud_patient_id" not in ca_leads_cols:
+            conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN cloud_patient_id TEXT")
+        if "cloud_synced_at" not in ca_leads_cols:
+            conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN cloud_synced_at TEXT")
+        if "latest_analysis_id" not in ca_leads_cols:
+            conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN latest_analysis_id TEXT")
+        if "crm_chart_no" not in ca_leads_cols:
+            conn.execute("ALTER TABLE clinic_assist_selfpay_leads ADD COLUMN crm_chart_no TEXT")
 
         conn.commit()
     finally:

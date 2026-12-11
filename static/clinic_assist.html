@@ -68,6 +68,42 @@
       </div>
       <div id="ca-consult-advice" class="ca-detail-empty">尚未產生看診建議</div>
     </section>
+
+    <section class="ca-detail-section" id="ca-phase3-section">
+      <div class="ca-section-head">
+        <h2>自費經營與雲端同步</h2>
+        <span id="ca-sync-status-badge" class="ca-badge">待同步</span>
+      </div>
+      <div class="ca-consult-form">
+        <div class="ca-consult-actions">
+          <button type="button" id="ca-selfpay-analyze-btn">產生自費經營分析</button>
+          <button type="button" id="ca-dt-backup-btn" disabled>備份至 doctor-toolbox</button>
+          <button type="button" id="ca-crm-intake-btn">同步 CRM Intake</button>
+          <button type="button" id="ca-crm-presched-btn">建立 CRM 預排草稿</button>
+        </div>
+        <label for="ca-lead-status-select">跟進狀態</label>
+        <select id="ca-lead-status-select">
+          <option value="new">new</option>
+          <option value="contacted">contacted</option>
+          <option value="scheduled">scheduled</option>
+          <option value="converted">converted</option>
+          <option value="declined">declined</option>
+          <option value="archived">archived</option>
+        </select>
+        <label for="ca-is-selfpay-checkbox">
+          <input type="checkbox" id="ca-is-selfpay-checkbox"> 確認為自費病人（允許受控備份）
+        </label>
+        <label for="ca-crm-chart-no">CRM 偽代碼病歷號 (crm_chart_no)</label>
+        <input type="text" id="ca-crm-chart-no" placeholder="例如 SYNTH-CHART-1001">
+        <label for="ca-cloud-patient-id">雲端病患 ID (cloud_patient_id)</label>
+        <input type="text" id="ca-cloud-patient-id" placeholder="doctor-toolbox.com 病患 ID">
+        <div class="ca-consult-actions">
+          <button type="button" id="ca-lead-save-btn">儲存自費與同步設定</button>
+        </div>
+      </div>
+      <div id="ca-selfpay-analysis-result" class="ca-detail-empty">尚未執行自費經營分析</div>
+      <div id="ca-crm-review-link-box" class="ca-detail-empty"></div>
+    </section>
   </main>
 
   <script src="/static/js/clinic_assist.js" defer></script>

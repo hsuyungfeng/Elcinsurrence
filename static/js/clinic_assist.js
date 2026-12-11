@@ -255,5 +255,154 @@
   dateInput.addEventListener("change", loadList);
   adviseBtn.addEventListener("click", runAdvise);
   backfillBtn.addEventListener("click", runBackfill);
+
+  // Phase 3: Self-pay analysis, lead update, doctor-toolbox backup, and CRM sync
+  var selfpayAnalyzeBtn = document.getElementById("ca-selfpay-analyze-btn");
+  var dtBackupBtn = document.getElementById("ca-dt-backup-btn");
+  var crmIntakeBtn = document.getElementById("ca-crm-intake-btn");
+  var crmPreschedBtn = document.getElementById("ca-crm-presched-btn");
+  var leadSaveBtn = document.getElementById("ca-lead-save-btn");
+  var isSelfpayCheckbox = document.getElementById("ca-is-selfpay-checkbox");
+  var syncBadge = document.getElementById("ca-sync-status-badge");
+  var analysisBox = document.getElementById("ca-selfpay-analysis-result");
+  var reviewLinkBox = document.getElementById("ca-crm-review-link-box");
+
+  if (isSelfpayCheckbox && dtBackupBtn) {
+    isSelfpayCheckbox.addEventListener("change", function () {
+      dtBackupBtn.disabled = !isSelfpayCheckbox.checked;
+    });
+  }
+
+  function renderSafeReviewUrl(reviewUrl) {
+    if (!reviewLinkBox) return;
+    reviewLinkBox.replaceChildren();
+    if (!reviewUrl || typeof reviewUrl !== "string") return;
+    if (!reviewUrl.startsWith("/board?draftId=")) return;
+    var link = document.createElement("a");
+    link.href = reviewUrl;
+    link.textContent = "開啟 CRM 預排草稿 (" + reviewUrl + ")";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    reviewLinkBox.appendChild(link);
+  }
+
+  if (selfpayAnalyzeBtn && analysisBox) {
+    selfpayAnalyzeBtn.addEventListener("click", async function () {
+      if (!selectedIntakeId) return;
+      analysisBox.textContent = "分析中...";
+      try {
+        var resp = await fetch("/api/clinic-assist/selfpay/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ intake_id: selectedIntakeId }),
+        });
+        var data = await resp.json();
+        if (!resp.ok) {
+          analysisBox.textContent = "分析失敗: " + (data.error || resp.status);
+          return;
+        }
+        var ana = data.analysis || {};
+        analysisBox.textContent =
+          "等級 " + (ana.estimated_tier || "-") +
+          "｜醫師話術：" + (ana.physician_script || "") +
+          "｜櫃檯話術：" + (ana.counter_script || "");
+      } catch (err) {
+        analysisBox.textContent = "分析請求失敗";
+      }
+    });
+  }
+
+  if (leadSaveBtn && syncBadge) {
+    leadSaveBtn.addEventListener("click", async function () {
+      if (!selectedLeadId) return;
+      var statusEl = document.getElementById("ca-lead-status-select");
+      var crmChartEl = document.getElementById("ca-crm-chart-no");
+      var cloudIdEl = document.getElementById("ca-cloud-patient-id");
+      try {
+        var resp = await fetch("/api/clinic-assist/leads/" + encodeURIComponent(selectedLeadId), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            is_selfpay_patient: isSelfpayCheckbox && isSelfpayCheckbox.checked ? 1 : 0,
+            lead_status: statusEl ? statusEl.value : "new",
+            crm_chart_no: crmChartEl ? crmChartEl.value.trim() || null : null,
+            cloud_patient_id: cloudIdEl ? cloudIdEl.value.trim() || null : null,
+          }),
+        });
+        var data = await resp.json();
+        syncBadge.textContent = resp.ok ? "已儲存設定" : ("儲存失敗: " + (data.error || resp.status));
+      } catch (err) {
+        syncBadge.textContent = "儲存請求失敗";
+      }
+    });
+  }
+
+  if (dtBackupBtn && syncBadge) {
+    dtBackupBtn.addEventListener("click", async function () {
+      if (!selectedLeadId) return;
+      try {
+        var resp = await fetch("/api/clinic-assist/sync/doctor-toolbox/backup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ lead_id: selectedLeadId }),
+        });
+        var data = await resp.json();
+        syncBadge.textContent = resp.ok ? ("備份狀態: " + (data.status || "ok")) : ("備份失敗: " + (data.error || resp.status));
+      } catch (err) {
+        syncBadge.textContent = "備份請求失敗";
+      }
+    });
+  }
+
+  if (crmIntakeBtn && syncBadge) {
+    crmIntakeBtn.addEventListener("click", async function () {
+      if (!selectedLeadId) return;
+      try {
+        var resp = await fetch("/api/clinic-assist/sync/crm/intake", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lead_id: selectedLeadId,
+            facts: { anatomyRegion: "EXTREMITIES_MSK", specialty: "WESTERN" },
+          }),
+        });
+        var data = await resp.json();
+        syncBadge.textContent = resp.ok ? ("CRM Intake: " + (data.status || "ok")) : ("CRM 失敗: " + (data.error || resp.status));
+      } catch (err) {
+        syncBadge.textContent = "CRM Intake 請求失敗";
+      }
+    });
+  }
+
+  if (crmPreschedBtn && syncBadge) {
+    crmPreschedBtn.addEventListener("click", async function () {
+      if (!selectedLeadId) return;
+      try {
+        var resp = await fetch("/api/clinic-assist/sync/crm/preschedule", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            lead_id: selectedLeadId,
+            spec: {
+              sourceChannel: "ELC_DESKTOP_UIA",
+              triggerMode: "MANUAL_ASSIST",
+              category: "APPOINTMENT",
+              intentCertainty: "CONFIRMED",
+              itemLabel: "自費療程門診評估",
+              confidence: 0.85,
+            },
+          }),
+        });
+        var data = await resp.json();
+        syncBadge.textContent = resp.ok ? ("預排草稿: " + (data.status || "ok")) : ("預排失敗: " + (data.error || resp.status));
+        if (data.reviewUrl) {
+          renderSafeReviewUrl(data.reviewUrl);
+        }
+      } catch (err) {
+        syncBadge.textContent = "CRM 預排請求失敗";
+      }
+    });
+  }
+
   loadList();
 })();
