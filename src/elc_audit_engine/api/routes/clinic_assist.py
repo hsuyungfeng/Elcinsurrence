@@ -63,17 +63,9 @@ def post_pre_intake() -> Any:
     except ImportError:
         return jsonify({"status": "error", "error": "ClinicAssist module unavailable"}), 503
 
-    raw = request.stream.read(MAX_PRE_INTAKE_BYTES + 1)
-    if len(raw) > MAX_PRE_INTAKE_BYTES:
-        return jsonify({"status": "error", "error": "Payload too large (max 1MB)"}), 413
-
-    try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return jsonify({"status": "error", "error": "Invalid UTF-8 JSON body"}), 400
-
-    if not isinstance(payload, dict):
-        return jsonify({"status": "error", "error": "JSON body must be an object"}), 400
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
 
     db_path = case_store().db_path
     service = PreIntakeService(db_path=db_path)
@@ -145,10 +137,21 @@ def get_pre_intake(intake_id: str) -> Any:
     return jsonify({"status": "ok", "item": item}), 200
 
 
-def _read_json_body_limited() -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
-    raw = request.stream.read(MAX_PRE_INTAKE_BYTES + 1)
-    if len(raw) > MAX_PRE_INTAKE_BYTES:
+def _read_json_body_limited(*, allow_empty: bool = False) -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
+    chunks: list[bytes] = []
+    total = 0
+    limit = MAX_PRE_INTAKE_BYTES + 1
+    while total < limit:
+        chunk = request.stream.read(min(65536, limit - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    if total > MAX_PRE_INTAKE_BYTES:
         return None, (jsonify({"status": "error", "error": "Payload too large (max 1MB)"}), 413)
+    raw = b"".join(chunks)
+    if not raw.strip() and allow_empty:
+        return {}, None
     try:
         payload = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -593,7 +596,9 @@ def api_clinic_assist_purge_cloud_records():
     _load_phase3_modules()
     from src.clinic_assist import repository
 
-    payload = request.get_json(silent=True) or {}
+    payload, err = _read_json_body_limited(allow_empty=True)
+    if err is not None:
+        return err
     raw_hours = payload.get("max_age_hours")
     max_age_hours: int | None = None
     if raw_hours is not None:
@@ -626,3 +631,81 @@ def api_clinic_assist_purge_cloud_records():
             "max_age_hours": effective_hours,
         }
     ), 200
+
+
+@bp.route("/api/clinic-assist/catalog/selfpay", methods=["GET"])
+def api_clinic_assist_catalog_selfpay():
+    _load_phase3_modules()
+    from src.clinic_assist.catalog_sync import list_selfpay_catalog
+
+    category = request.args.get("category") or None
+    include_inactive = request.args.get("include_inactive") == "1"
+    store = case_store()
+    items = list_selfpay_catalog(
+        store.db_path,
+        category=category,
+        include_inactive=include_inactive,
+    )
+    return jsonify({"status": "ok", "items": items, "count": len(items)}), 200
+
+
+@bp.route("/api/clinic-assist/catalog/sync", methods=["POST"])
+def api_clinic_assist_catalog_sync():
+    _load_phase3_modules()
+    from src.clinic_assist.catalog_sync import CatalogValidationError, sync_selfpay_catalog
+
+    payload, err = _read_json_body_limited(allow_empty=True)
+    if err is not None:
+        return err
+    assert payload is not None
+    if "url" in payload:
+        return jsonify({"status": "error", "error": "Specifying url in request body is forbidden"}), 400
+
+    mode = str(payload.get("mode") or "cloud_inbound").strip()
+    items = payload.get("items")
+    full_replace = bool(payload.get("full_replace", False))
+    store = case_store()
+    try:
+        res = sync_selfpay_catalog(
+            store.db_path,
+            mode=mode,
+            items=items,
+            full_replace=full_replace,
+        )
+        return jsonify(res), 200
+    except CatalogValidationError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+
+
+@bp.route("/api/clinic-assist/nhi6/health", methods=["GET"])
+def api_clinic_assist_nhi6_health():
+    _load_phase3_modules()
+    from src.clinic_assist.nhi6_client import health_check
+
+    return jsonify({"status": "ok", **health_check()}), 200
+
+
+@bp.route("/api/clinic-assist/pre-intake/fhir", methods=["POST"])
+def api_clinic_assist_pre_intake_fhir():
+    try:
+        PreIntakeService, _, ValidationError = _load_clinic_assist_modules()
+        from src.clinic_assist.fhir_adapter import FhirBundleError, fhir_bundle_to_pre_intake
+    except ImportError:
+        return jsonify({"status": "error", "error": "ClinicAssist module unavailable"}), 503
+
+    payload, err = _read_json_body_limited()
+    if err is not None:
+        return err
+    assert payload is not None
+
+    visit_date_param = request.args.get("visit_date") or None
+    try:
+        converted = fhir_bundle_to_pre_intake(payload, visit_date=visit_date_param)
+        svc = PreIntakeService(case_store().db_path)
+        result = svc.process_pre_intake(converted["payload"])
+        result["visit_date_source"] = converted["visit_date_source"]
+        result["visit_date_warning"] = converted["visit_date_warning"]
+        result["conversion_warnings"] = converted["conversion_warnings"]
+        return jsonify(result), 200
+    except (FhirBundleError, ValidationError) as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400

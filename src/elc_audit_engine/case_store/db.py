@@ -443,6 +443,47 @@ CREATE INDEX IF NOT EXISTS idx_ca_sync_outbox_lead
     ON clinic_assist_sync_outbox (lead_id, target_system)
 """
 
+SCHEMA_CLINIC_ASSIST_SELFPAY_CATALOG = """
+CREATE TABLE IF NOT EXISTS clinic_assist_selfpay_catalog (
+    item_code TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL DEFAULT 'default',
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    anatomy_regions_json TEXT NOT NULL,
+    unit_price INTEGER NOT NULL DEFAULT 0,
+    treatment_tag TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    pageindex_doc_id TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    source_version TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_SELFPAY_CATALOG_ACTIVE_CAT = """
+CREATE INDEX IF NOT EXISTS idx_ca_selfpay_catalog_active_cat
+    ON clinic_assist_selfpay_catalog (is_active, category, item_code)
+"""
+
+SCHEMA_CLINIC_ASSIST_CATALOG_SYNC_RUNS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_catalog_sync_runs (
+    run_id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    state TEXT NOT NULL,
+    items_upserted INTEGER NOT NULL DEFAULT 0,
+    items_deactivated INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT,
+    error_message TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_CATALOG_SYNC_RUNS_STARTED = """
+CREATE INDEX IF NOT EXISTS idx_ca_catalog_sync_runs_started
+    ON clinic_assist_catalog_sync_runs (started_at DESC)
+"""
+
 
 def get_connection(db_path: str) -> sqlite3.Connection:
     """建立（或開啟）SQLite 連線，回傳前確保父目錄存在。
@@ -505,6 +546,10 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_CLINIC_ASSIST_SYNC_OUTBOX)
         conn.execute(SCHEMA_INDEX_CA_SYNC_OUTBOX_STATE_LOCKED)
         conn.execute(SCHEMA_INDEX_CA_SYNC_OUTBOX_LEAD)
+        conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_CATALOG)
+        conn.execute(SCHEMA_INDEX_CA_SELFPAY_CATALOG_ACTIVE_CAT)
+        conn.execute(SCHEMA_CLINIC_ASSIST_CATALOG_SYNC_RUNS)
+        conn.execute(SCHEMA_INDEX_CA_CATALOG_SYNC_RUNS_STARTED)
 
         # 冪等加欄：Phase 31 his_job_id, his_machine_id
         cursor = conn.cursor()

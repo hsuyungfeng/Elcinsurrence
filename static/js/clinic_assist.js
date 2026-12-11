@@ -404,5 +404,31 @@
     });
   }
 
+  async function loadPhase4Status() {
+    const nhi6El = document.getElementById("ca-nhi6-status");
+    const catEl = document.getElementById("ca-catalog-count");
+    if (nhi6El) {
+      try {
+        const res = await fetch("/api/clinic-assist/nhi6/health");
+        const data = await res.json();
+        nhi6El.textContent = data.reachable
+          ? "健保 6.0：已連線"
+          : (data.enabled ? "健保 6.0：未連線" : "健保 6.0：停用");
+      } catch (_e) {
+        nhi6El.textContent = "健保 6.0：讀取失敗";
+      }
+    }
+    if (catEl) {
+      try {
+        const res = await fetch("/api/clinic-assist/catalog/selfpay");
+        const data = await res.json();
+        catEl.textContent = "自費目錄：" + String(data.count || 0) + " 項";
+      } catch (_e) {
+        catEl.textContent = "自費目錄：讀取失敗";
+      }
+    }
+  }
+
   loadList();
+  loadPhase4Status();
 })();
