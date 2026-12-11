@@ -699,8 +699,33 @@ def api_clinic_assist_pre_intake_fhir():
     assert payload is not None
 
     visit_date_param = request.args.get("visit_date") or None
+    header_clinic_id = (request.headers.get("X-Clinic-Id") or "").strip()
+    query_clinic_id = (request.args.get("clinic_id") or "").strip()
+    if header_clinic_id and query_clinic_id and header_clinic_id != query_clinic_id:
+        return jsonify({"status": "error", "error": "clinic_id_mismatch"}), 400
+    requested_clinic_id = header_clinic_id or query_clinic_id
+
     try:
+        ca_root = str(_get_clinic_assist_root())
+        if ca_root not in sys.path:
+            sys.path.insert(0, ca_root)
+        from src.clinic_assist.clinic_config import get_default_clinic_id
+
+        locked_clinic_id = get_default_clinic_id()
+        if requested_clinic_id and requested_clinic_id != locked_clinic_id:
+            return (
+                jsonify(
+                    {
+                        "status": "error",
+                        "error": "clinic_id_not_allowed_on_instance",
+                        "expected_clinic_id": locked_clinic_id,
+                    }
+                ),
+                400,
+            )
+
         converted = fhir_bundle_to_pre_intake(payload, visit_date=visit_date_param)
+        converted["payload"]["clinic_id"] = locked_clinic_id
         svc = PreIntakeService(case_store().db_path)
         result = svc.process_pre_intake(converted["payload"])
         result["visit_date_source"] = converted["visit_date_source"]
