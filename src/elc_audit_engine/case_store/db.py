@@ -450,6 +450,53 @@ CREATE INDEX IF NOT EXISTS idx_ca_training_jobs_clinic_status
     ON clinic_assist_training_jobs (clinic_id, status, heartbeat_at DESC)
 """
 
+SCHEMA_CLINIC_ASSIST_FEATURE_RECIPES = """
+CREATE TABLE IF NOT EXISTS clinic_assist_feature_recipes (
+    recipe_id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL,
+    specialty TEXT NOT NULL DEFAULT 'general',
+    name TEXT NOT NULL,
+    recipe_hash TEXT NOT NULL,
+    operators_json TEXT NOT NULL,
+    hyperparams_hint_json TEXT NOT NULL DEFAULT '{}',
+    source_type TEXT NOT NULL DEFAULT 'local',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    UNIQUE (clinic_id, recipe_hash)
+)
+"""
+
+SCHEMA_INDEX_CA_RECIPES_CLINIC_ACTIVE = """
+CREATE INDEX IF NOT EXISTS idx_ca_recipes_clinic_active
+    ON clinic_assist_feature_recipes (clinic_id, is_active, created_at DESC)
+"""
+
+SCHEMA_CLINIC_ASSIST_TRIAL_HISTORY = """
+CREATE TABLE IF NOT EXISTS clinic_assist_trial_history (
+    trial_id TEXT PRIMARY KEY,
+    job_id TEXT,
+    clinic_id TEXT NOT NULL,
+    task_name TEXT NOT NULL DEFAULT 'selfpay_conversion',
+    algorithm TEXT NOT NULL,
+    config_hash TEXT NOT NULL,
+    hyperparams_json TEXT NOT NULL,
+    recipe_operators_json TEXT NOT NULL,
+    sample_count INTEGER NOT NULL,
+    val_sample_count INTEGER NOT NULL DEFAULT 0,
+    val_auc REAL,
+    val_auc_ci_high REAL,
+    val_logloss REAL,
+    status TEXT NOT NULL,
+    reject_reason TEXT,
+    created_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_TRIAL_HISTORY_LOOKUP = """
+CREATE INDEX IF NOT EXISTS idx_ca_trial_history_lookup
+    ON clinic_assist_trial_history (clinic_id, task_name, config_hash, created_at DESC)
+"""
+
 SCHEMA_CLINIC_ASSIST_CONSULTS = """
 CREATE TABLE IF NOT EXISTS clinic_assist_consults (
     consult_id TEXT PRIMARY KEY,
@@ -651,6 +698,10 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_INDEX_CA_MODEL_REGISTRY_ONE_ACTIVE)
         conn.execute(SCHEMA_CLINIC_ASSIST_TRAINING_JOBS)
         conn.execute(SCHEMA_INDEX_CA_TRAINING_JOBS_CLINIC_STATUS)
+        conn.execute(SCHEMA_CLINIC_ASSIST_FEATURE_RECIPES)
+        conn.execute(SCHEMA_INDEX_CA_RECIPES_CLINIC_ACTIVE)
+        conn.execute(SCHEMA_CLINIC_ASSIST_TRIAL_HISTORY)
+        conn.execute(SCHEMA_INDEX_CA_TRIAL_HISTORY_LOOKUP)
         conn.execute(SCHEMA_CLINIC_ASSIST_CONSULTS)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_INTAKE_DATE)
         conn.execute(SCHEMA_INDEX_CA_CONSULTS_STATE_JOB)

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 from datetime import date, datetime
 from pathlib import Path
@@ -137,18 +138,20 @@ def get_pre_intake(intake_id: str) -> Any:
     return jsonify({"status": "ok", "item": item}), 200
 
 
-def _read_json_body_limited(*, allow_empty: bool = False) -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
+def _read_json_body_limited(
+    *, allow_empty: bool = False, max_bytes: int = MAX_PRE_INTAKE_BYTES
+) -> tuple[dict[str, Any] | None, tuple[Any, int] | None]:
     chunks: list[bytes] = []
     total = 0
-    limit = MAX_PRE_INTAKE_BYTES + 1
+    limit = max_bytes + 1
     while total < limit:
         chunk = request.stream.read(min(65536, limit - total))
         if not chunk:
             break
         chunks.append(chunk)
         total += len(chunk)
-    if total > MAX_PRE_INTAKE_BYTES:
-        return None, (jsonify({"status": "error", "error": "Payload too large (max 1MB)"}), 413)
+    if total > max_bytes:
+        return None, (jsonify({"status": "error", "error": f"Payload too large (max {max_bytes} bytes)"}), 413)
     raw = b"".join(chunks)
     if not raw.strip() and allow_empty:
         return {}, None
@@ -875,3 +878,101 @@ def post_learning_rollback_route() -> Any:
     clinic_id = get_default_clinic_id()
     res = rollback_active_model(case_store().db_path, clinic_id)
     return jsonify(res), 200
+
+
+@bp.get("/api/clinic-assist/learning/recipes/export")
+def get_learning_recipes_export_route() -> Any:
+    """Export active pure-JSON feature recipe for the single-instance clinic without PHI."""
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.feature_operators import RecipeValidationError, export_active_recipe
+
+    specialty = (request.args.get("specialty") or "general").strip()
+    clinic_id = get_default_clinic_id()
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    try:
+        recipe = export_active_recipe(conn, clinic_id, specialty=specialty)
+    except RecipeValidationError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+    finally:
+        conn.close()
+
+    if recipe is None:
+        return jsonify({"status": "error", "error": "no_active_recipe"}), 404
+    return jsonify(recipe), 200
+
+
+@bp.post("/api/clinic-assist/learning/recipes/import")
+def post_learning_recipes_import_route() -> Any:
+    """Import a pure-JSON feature recipe with 64KB cap, strict schema, and atomic limit <= 10."""
+    content_type = (request.content_type or "").split(";")[0].strip().lower()
+    if content_type != "application/json":
+        return jsonify({"status": "error", "error": "Content-Type must be application/json"}), 400
+
+    payload, err = _read_json_body_limited(max_bytes=65536)
+    if err is not None:
+        return err
+
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.feature_operators import (
+        RecipeLimitExceededError,
+        RecipeValidationError,
+        import_recipe_atomic,
+    )
+
+    clinic_id = get_default_clinic_id()
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    try:
+        res = import_recipe_atomic(conn, clinic_id, payload or {}, source_type="imported")
+    except RecipeValidationError as exc:
+        return jsonify({"status": "error", "error": str(exc)}), 400
+    except RecipeLimitExceededError as exc:
+        return jsonify({"status": "error", "error": "recipe_limit_exceeded", "detail": str(exc)}), 409
+    finally:
+        conn.close()
+
+    status_code = 200 if res.get("deduplicated") else 201
+    return jsonify(res), status_code
+
+
+@bp.get("/api/clinic-assist/learning/trials")
+def get_learning_trials_route() -> Any:
+    """List recent CASH trial history for the single-instance clinic."""
+    raw_limit = request.args.get("limit", "30")
+    try:
+        limit = int(raw_limit)
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "error": "limit must be an integer between 1 and 100"}), 400
+    if not (1 <= limit <= 100):
+        return jsonify({"status": "error", "error": "limit must be an integer between 1 and 100"}), 400
+
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+
+    clinic_id = get_default_clinic_id()
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """
+            SELECT trial_id, job_id, clinic_id, task_name, algorithm, config_hash,
+                   hyperparams_json, recipe_operators_json, sample_count, val_sample_count,
+                   val_auc, val_auc_ci_high, val_logloss, status, reject_reason, created_at
+            FROM clinic_assist_trial_history
+            WHERE clinic_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (clinic_id, limit),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    return jsonify({"status": "ok", "trials": [dict(r) for r in rows]}), 200
