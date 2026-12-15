@@ -976,3 +976,193 @@ def get_learning_trials_route() -> Any:
         conn.close()
 
     return jsonify({"status": "ok", "trials": [dict(r) for r in rows]}), 200
+
+
+@bp.route("/api/clinic-assist/rationality/audit", methods=["POST"])
+def clinic_assist_rationality_audit():
+    """組裝 ClinicalSnapshot 並執行處方合理性最終檢驗。"""
+    data = request.get_json(silent=True) or {}
+    patient_key = str(data.get("patient_key") or "").strip()
+    visit_date = str(data.get("visit_date") or "").strip()
+    if not patient_key or not visit_date:
+        return jsonify({"status": "error", "message": "patient_key and visit_date are required"}), 400
+
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.clinical_snapshot import build_clinical_snapshot
+    from src.clinic_assist.rationality_auditor import audit_prescription_rationality
+
+    clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        snapshot = build_clinical_snapshot(
+            conn=conn,
+            patient_key=patient_key,
+            visit_date=visit_date,
+            intake_id=data.get("intake_id"),
+            consult_id=data.get("consult_id"),
+            diagnoses=data.get("diagnoses"),
+            proposed_orders=data.get("proposed_orders"),
+            soap=data.get("soap"),
+        )
+        result = audit_prescription_rationality(
+            conn=conn,
+            snapshot=snapshot,
+            clinic_id=clinic_id,
+            consult_id=data.get("consult_id"),
+            intake_id=data.get("intake_id"),
+        )
+    finally:
+        conn.close()
+    return jsonify({"status": "ok", "result": result}), 200
+
+
+@bp.route("/api/clinic-assist/rationality/<audit_id>/decision", methods=["POST"])
+def clinic_assist_rationality_decision(audit_id: str):
+    """記錄醫師採納或覆寫理由並寫入學習事件。"""
+    data = request.get_json(silent=True) or {}
+    decision = str(data.get("decision") or "").strip()
+    if decision not in {"accepted", "overridden"}:
+        return jsonify({"status": "error", "message": "decision must be accepted or overridden"}), 400
+
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.rationality_auditor import record_rationality_decision
+
+    clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    try:
+        res = record_rationality_decision(
+            conn=conn,
+            audit_id=audit_id,
+            decision=decision,
+            override_reason=data.get("override_reason"),
+            clinic_id=clinic_id,
+        )
+    except KeyError:
+        return jsonify({"status": "error", "message": "audit_id not found"}), 404
+    finally:
+        conn.close()
+    return jsonify({"status": "ok", "decision": res}), 200
+
+
+@bp.route("/api/clinic-assist/handoffs/generate", methods=["POST"])
+def clinic_assist_handoffs_generate():
+    """彙整歷次 SOAP + 外院摘要 + 已核准準則，產出跨次交班本。"""
+    data = request.get_json(silent=True) or {}
+    patient_key = str(data.get("patient_key") or "").strip()
+    visit_date = str(data.get("visit_date") or "").strip()
+    if not patient_key or not visit_date:
+        return jsonify({"status": "error", "message": "patient_key and visit_date are required"}), 400
+
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.clinical_snapshot import build_clinical_snapshot
+    from src.clinic_assist.handoff_engine import generate_handoff_sheet
+
+    clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        snapshot = build_clinical_snapshot(
+            conn=conn,
+            patient_key=patient_key,
+            visit_date=visit_date,
+            intake_id=data.get("intake_id"),
+            consult_id=data.get("consult_id"),
+            diagnoses=data.get("diagnoses"),
+            proposed_orders=data.get("proposed_orders"),
+            soap=data.get("soap"),
+        )
+        handoff = generate_handoff_sheet(
+            conn=conn,
+            snapshot=snapshot,
+            clinic_id=clinic_id,
+            consult_id=data.get("consult_id"),
+            intake_id=data.get("intake_id"),
+        )
+    finally:
+        conn.close()
+    return jsonify({"status": "ok", "handoff": handoff}), 200
+
+
+@bp.route("/api/clinic-assist/handoffs/patient/<patient_key>", methods=["GET"])
+def clinic_assist_handoffs_by_patient(patient_key: str):
+    """查詢病患歷次交班本時間軸。"""
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        rows = conn.execute(
+            """
+            SELECT handoff_id, clinic_id, patient_key, consult_id, intake_id, visit_date,
+                   today_procedures_json, future_plan_json, plan_rationality_json,
+                   next_visit_checklist_json, red_flag_warnings_json, guideline_refs_json,
+                   his_writeback_state, crm_preschedule_outbox_id, llm_used, llm_degraded,
+                   created_at, updated_at
+            FROM clinic_assist_handoffs
+            WHERE patient_key = ?
+            ORDER BY visit_date DESC, created_at DESC
+            LIMIT 20
+            """,
+            (patient_key,),
+        ).fetchall()
+    finally:
+        conn.close()
+    return jsonify({"status": "ok", "handoffs": [dict(r) for r in rows]}), 200
+
+
+@bp.route("/api/clinic-assist/handoffs/<handoff_id>/dispatch", methods=["POST"])
+def clinic_assist_handoffs_dispatch(handoff_id: str):
+    """依醫師確認執行 HIS 備忘欄回寫或以 target_system='crm_preschedule' 派送至 Outbox。"""
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "").strip()
+    if action not in {"his_writeback", "crm_preschedule"}:
+        return jsonify({"status": "error", "message": "action must be his_writeback or crm_preschedule"}), 400
+
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.handoff_engine import dispatch_handoff_to_crm_outbox
+
+    clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    try:
+        if action == "his_writeback":
+            now_iso = datetime.now().isoformat()
+            cur = conn.execute(
+                "UPDATE clinic_assist_handoffs SET his_writeback_state = 'queued', updated_at = ? WHERE handoff_id = ?",
+                (now_iso, handoff_id),
+            )
+            if cur.rowcount == 0:
+                return jsonify({"status": "error", "message": "handoff_id not found"}), 404
+            conn.commit()
+            return jsonify({"status": "ok", "action": "his_writeback", "his_writeback_state": "queued"}), 200
+
+        patient_key = str(data.get("patient_key") or "").strip()
+        if not patient_key:
+            return jsonify({"status": "error", "message": "patient_key is required for crm_preschedule"}), 400
+        try:
+            res = dispatch_handoff_to_crm_outbox(
+                conn=conn,
+                handoff_id=handoff_id,
+                patient_key=patient_key,
+                clinic_id=clinic_id,
+                crm_chart_no=data.get("crm_chart_no"),
+                lead_id=data.get("lead_id"),
+                suggested_date=data.get("suggested_date"),
+            )
+        except ValueError as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 400
+        except KeyError:
+            return jsonify({"status": "error", "message": "handoff_id not found"}), 404
+    finally:
+        conn.close()
+    return jsonify({"status": "ok", "dispatch": res}), 200

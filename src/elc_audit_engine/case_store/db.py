@@ -634,6 +634,87 @@ CREATE INDEX IF NOT EXISTS idx_ca_catalog_sync_runs_started
     ON clinic_assist_catalog_sync_runs (started_at DESC)
 """
 
+SCHEMA_CLINIC_ASSIST_RATIONALITY_AUDITS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_rationality_audits (
+    audit_id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL DEFAULT 'default',
+    patient_key TEXT NOT NULL,
+    consult_id TEXT,
+    intake_id TEXT,
+    visit_date TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    overall_light TEXT NOT NULL,
+    rule_findings_json TEXT NOT NULL DEFAULT '[]',
+    llm_findings_json TEXT NOT NULL DEFAULT '[]',
+    physician_decision TEXT NOT NULL DEFAULT 'pending',
+    override_reason TEXT,
+    llm_used INTEGER NOT NULL DEFAULT 0,
+    llm_degraded INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_RATIONALITY_PATIENT_DATE = """
+CREATE INDEX IF NOT EXISTS idx_ca_rationality_patient_date
+    ON clinic_assist_rationality_audits (patient_key, visit_date, created_at DESC)
+"""
+
+SCHEMA_INDEX_CA_RATIONALITY_CONSULT = """
+CREATE INDEX IF NOT EXISTS idx_ca_rationality_consult
+    ON clinic_assist_rationality_audits (consult_id)
+"""
+
+SCHEMA_CLINIC_ASSIST_HANDOFFS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_handoffs (
+    handoff_id TEXT PRIMARY KEY,
+    clinic_id TEXT NOT NULL DEFAULT 'default',
+    patient_key TEXT NOT NULL,
+    consult_id TEXT,
+    intake_id TEXT,
+    visit_date TEXT NOT NULL,
+    today_procedures_json TEXT NOT NULL DEFAULT '[]',
+    future_plan_json TEXT NOT NULL DEFAULT '[]',
+    plan_rationality_json TEXT NOT NULL DEFAULT '{}',
+    next_visit_checklist_json TEXT NOT NULL DEFAULT '[]',
+    red_flag_warnings_json TEXT NOT NULL DEFAULT '[]',
+    guideline_refs_json TEXT NOT NULL DEFAULT '[]',
+    his_writeback_state TEXT NOT NULL DEFAULT 'none',
+    crm_preschedule_outbox_id TEXT,
+    llm_used INTEGER NOT NULL DEFAULT 0,
+    llm_degraded INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_HANDOFFS_PATIENT_DATE = """
+CREATE INDEX IF NOT EXISTS idx_ca_handoffs_patient_date
+    ON clinic_assist_handoffs (patient_key, visit_date DESC, created_at DESC)
+"""
+
+SCHEMA_INDEX_CA_HANDOFFS_CONSULT = """
+CREATE INDEX IF NOT EXISTS idx_ca_handoffs_consult
+    ON clinic_assist_handoffs (consult_id)
+"""
+
+SCHEMA_CLINIC_ASSIST_GUIDELINE_VERSIONS = """
+CREATE TABLE IF NOT EXISTS clinic_assist_guideline_versions (
+    guideline_id TEXT PRIMARY KEY,
+    file_name TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    status TEXT NOT NULL,
+    approved_by TEXT,
+    version TEXT,
+    indexed_at TEXT NOT NULL
+)
+"""
+
+SCHEMA_INDEX_CA_GUIDELINE_VERSIONS_STATUS = """
+CREATE INDEX IF NOT EXISTS idx_ca_guideline_versions_status
+    ON clinic_assist_guideline_versions (status, indexed_at DESC)
+"""
+
 
 def get_connection(db_path: str) -> sqlite3.Connection:
     """建立（或開啟）SQLite 連線，回傳前確保父目錄存在。
@@ -713,6 +794,14 @@ def init_schema(db_path: str) -> None:
         conn.execute(SCHEMA_INDEX_CA_SYNC_OUTBOX_LEAD)
         conn.execute(SCHEMA_CLINIC_ASSIST_SELFPAY_CATALOG)
         conn.execute(SCHEMA_INDEX_CA_SELFPAY_CATALOG_ACTIVE_CAT)
+        conn.execute(SCHEMA_CLINIC_ASSIST_RATIONALITY_AUDITS)
+        conn.execute(SCHEMA_INDEX_CA_RATIONALITY_PATIENT_DATE)
+        conn.execute(SCHEMA_INDEX_CA_RATIONALITY_CONSULT)
+        conn.execute(SCHEMA_CLINIC_ASSIST_HANDOFFS)
+        conn.execute(SCHEMA_INDEX_CA_HANDOFFS_PATIENT_DATE)
+        conn.execute(SCHEMA_INDEX_CA_HANDOFFS_CONSULT)
+        conn.execute(SCHEMA_CLINIC_ASSIST_GUIDELINE_VERSIONS)
+        conn.execute(SCHEMA_INDEX_CA_GUIDELINE_VERSIONS_STATUS)
         conn.execute(SCHEMA_CLINIC_ASSIST_CATALOG_SYNC_RUNS)
         conn.execute(SCHEMA_INDEX_CA_CATALOG_SYNC_RUNS_STARTED)
 
