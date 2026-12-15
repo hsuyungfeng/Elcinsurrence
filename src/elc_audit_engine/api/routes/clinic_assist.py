@@ -1130,8 +1130,10 @@ def clinic_assist_handoffs_dispatch(handoff_id: str):
     if ca_root not in sys.path:
         sys.path.insert(0, ca_root)
     from src.clinic_assist.clinic_config import get_default_clinic_id
-    from src.clinic_assist.handoff_engine import dispatch_handoff_to_crm_outbox
-    from src.clinic_assist.learning_loop import record_handoff_acceptance
+    from src.clinic_assist.handoff_engine import (
+        dispatch_handoff_to_crm_outbox,
+        record_handoff_acceptance,
+    )
 
     clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
     conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
@@ -1202,7 +1204,7 @@ def clinic_assist_selfpay_companion():
     if ca_root not in sys.path:
         sys.path.insert(0, ca_root)
     from src.clinic_assist.clinic_config import get_default_clinic_id
-    from src.clinic_assist.selfpay_companion import recommend_clinical_selfpay_companion
+    from src.clinic_assist.selfpay_analyzer import recommend_clinical_selfpay_companion
 
     clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
     rationality_audit = data.get("rationality_audit") or {}
@@ -1233,7 +1235,7 @@ def clinic_assist_selfpay_companion_feedback():
     if ca_root not in sys.path:
         sys.path.insert(0, ca_root)
     from src.clinic_assist.clinic_config import get_default_clinic_id
-    from src.clinic_assist.learning_loop import record_selfpay_clinical_feedback
+    from src.clinic_assist.selfpay_analyzer import record_selfpay_clinical_feedback
 
     clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
     accepted = bool(data.get("accepted", True))

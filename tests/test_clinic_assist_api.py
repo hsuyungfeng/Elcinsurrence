@@ -157,8 +157,9 @@ def test_static_frontend_strict_csp_compliance(client) -> None:
     assert "insertAdjacentHTML" not in js
 
 
-def test_phase10_api_endpoints_smoke(client) -> None:
-    test_client, _ = client
+def test_phase10_api_endpoints_smoke(client, monkeypatch) -> None:
+    monkeypatch.setenv("CRMSCHEDULE_HMAC_SECRET", "test-hmac-secret")
+    test_client, db_path = client
     # 1. rationality/audit
     r1 = test_client.post(
         "/api/clinic-assist/rationality/audit",
@@ -198,6 +199,14 @@ def test_phase10_api_endpoints_smoke(client) -> None:
         json={"action": "crm_preschedule", "patient_key": "pk-smoke-1"},
     )
     assert r5_fail.status_code == 400
+    import sqlite3
+
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            "INSERT INTO clinic_assist_selfpay_leads (lead_id, intake_id, patient_key, clinic_id, crm_chart_no, created_at, updated_at) "
+            "VALUES ('lead-smoke-1', 'intake-smoke-1', 'pk-smoke-1', 'default', 'CRM-SMOKE-1', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z')"
+        )
+        conn.commit()
     r5_ok = test_client.post(
         f"/api/clinic-assist/handoffs/{handoff_id}/dispatch",
         json={"action": "crm_preschedule", "patient_key": "pk-smoke-1", "crm_chart_no": "CRM-SMOKE-1"},
