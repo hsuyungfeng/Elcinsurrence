@@ -167,6 +167,36 @@
               </div>
             </div>
           </section>
+
+          <section class="ca-card" id="ca-phase10-brain-card">
+            <div class="ca-card-header">
+              <h2>Phase 10 臨床決策大腦（處方終檢 / 交班本 / 臨床自費互補）</h2>
+            </div>
+            <div class="ca-card-body">
+              <div class="ca-actions-row">
+                <button type="button" class="ca-btn" id="ca-rationality-audit-btn">執行處方合理性終檢</button>
+                <span id="ca-rationality-light" class="ca-badge">待檢驗</span>
+                <button type="button" class="ca-btn" id="ca-rationality-accept-btn">採納修正</button>
+                <button type="button" class="ca-btn" id="ca-rationality-override-btn">維持原處方</button>
+              </div>
+              <ul id="ca-rationality-findings-list" class="ca-list"></ul>
+
+              <hr>
+
+              <div class="ca-actions-row">
+                <button type="button" class="ca-btn" id="ca-handoff-generate-btn">生成跨次交班本</button>
+                <button type="button" class="ca-btn" id="ca-handoff-copy-btn">複製交班摘要</button>
+                <button type="button" class="ca-btn" id="ca-handoff-his-btn">回寫 HIS 備忘欄</button>
+                <button type="button" class="ca-btn" id="ca-handoff-crm-btn">派送 CRM 追蹤排程</button>
+              </div>
+              <pre id="ca-handoff-preview" class="ca-pre"></pre>
+
+              <hr>
+
+              <h3>臨床自費互補建議（白名單主力 + 最多 2 項文獻補充）</h3>
+              <ul id="ca-selfpay-companion-list" class="ca-list"></ul>
+            </div>
+          </section>
         </div>
       </div>
     </main>

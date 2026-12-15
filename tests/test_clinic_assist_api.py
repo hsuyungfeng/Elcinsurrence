@@ -155,3 +155,51 @@ def test_static_frontend_strict_csp_compliance(client) -> None:
     assert "innerHTML" not in js
     assert "outerHTML" not in js
     assert "insertAdjacentHTML" not in js
+
+
+def test_phase10_api_endpoints_smoke(client) -> None:
+    test_client, _ = client
+    # 1. rationality/audit
+    r1 = test_client.post(
+        "/api/clinic-assist/rationality/audit",
+        json={"patient_key": "pk-smoke-1", "visit_date": "2026-12-15", "diagnoses": ["I10"]},
+    )
+    assert r1.status_code == 200
+    audit_id = r1.get_json()["result"]["audit_id"]
+
+    # 2. rationality/<audit_id>/decision (including idempotent repeat)
+    r2 = test_client.post(
+        f"/api/clinic-assist/rationality/{audit_id}/decision",
+        json={"decision": "accepted"},
+    )
+    assert r2.status_code == 200
+    r2_repeat = test_client.post(
+        f"/api/clinic-assist/rationality/{audit_id}/decision",
+        json={"decision": "overridden", "override_reason": "臨床必要"},
+    )
+    assert r2_repeat.status_code == 200
+
+    # 3. handoffs/generate
+    r3 = test_client.post(
+        "/api/clinic-assist/handoffs/generate",
+        json={"patient_key": "pk-smoke-1", "visit_date": "2026-12-15", "diagnoses": ["I10"]},
+    )
+    assert r3.status_code == 200
+    handoff_id = r3.get_json()["handoff"]["handoff_id"]
+
+    # 4. handoffs/patient/<patient_key>
+    r4 = test_client.get("/api/clinic-assist/handoffs/patient/pk-smoke-1")
+    assert r4.status_code == 200
+    assert len(r4.get_json()["handoffs"]) >= 1
+
+    # 5. handoffs/<handoff_id>/dispatch (Fail-Closed without crm_chart_no -> 400, with crm_chart_no -> 200)
+    r5_fail = test_client.post(
+        f"/api/clinic-assist/handoffs/{handoff_id}/dispatch",
+        json={"action": "crm_preschedule", "patient_key": "pk-smoke-1"},
+    )
+    assert r5_fail.status_code == 400
+    r5_ok = test_client.post(
+        f"/api/clinic-assist/handoffs/{handoff_id}/dispatch",
+        json={"action": "crm_preschedule", "patient_key": "pk-smoke-1", "crm_chart_no": "CRM-SMOKE-1"},
+    )
+    assert r5_ok.status_code == 200

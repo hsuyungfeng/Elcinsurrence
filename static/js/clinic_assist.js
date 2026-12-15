@@ -841,4 +841,115 @@
   loadList();
   loadPhase4Status();
   loadPhase7LearningStatus();
+
+  // Phase 10: Rationality Gate, Handoff Engine & Clinical Self-Pay Companion (DOM safe)
+  var p10AuditBtn = document.getElementById("ca-rationality-audit-btn");
+  var p10LightBadge = document.getElementById("ca-rationality-light");
+  var p10FindingsList = document.getElementById("ca-rationality-findings-list");
+  var p10AcceptBtn = document.getElementById("ca-rationality-accept-btn");
+  var p10OverrideBtn = document.getElementById("ca-rationality-override-btn");
+  var p10HandoffGenBtn = document.getElementById("ca-handoff-generate-btn");
+  var p10HandoffCopyBtn = document.getElementById("ca-handoff-copy-btn");
+  var p10HandoffHisBtn = document.getElementById("ca-handoff-his-btn");
+  var p10HandoffCrmBtn = document.getElementById("ca-handoff-crm-btn");
+  var p10HandoffPre = document.getElementById("ca-handoff-preview");
+  var p10CompanionList = document.getElementById("ca-selfpay-companion-list");
+  var lastAuditId = "";
+  var lastHandoffId = "";
+
+  function clearNode(node) {
+    if (!node) return;
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function renderSelfPayCompanion(catalogItems, literatureItems) {
+    if (!p10CompanionList) return;
+    clearNode(p10CompanionList);
+    (catalogItems || []).forEach(function (item) {
+      var li = document.createElement("li");
+      li.textContent = "[本院白名單] " + (item.name || item.item_code || "");
+      p10CompanionList.appendChild(li);
+    });
+    (literatureItems || []).slice(0, 2).forEach(function (item) {
+      var li = document.createElement("li");
+      li.textContent = "[非本院常備（需外購／轉介）] " + (item.name || "") + " - " + (item.rationale || "");
+      p10CompanionList.appendChild(li);
+    });
+  }
+
+  if (p10AuditBtn) {
+    p10AuditBtn.addEventListener("click", function () {
+      var pk = selectedItem && selectedItem.patient_key ? selectedItem.patient_key : "";
+      if (!pk) return;
+      fetch("/api/clinic-assist/rationality/audit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patient_key: pk, visit_date: dateInput.value || todayTaipeiISO() })
+      }).then(function (r) { return r.json(); }).then(function (data) {
+        if (data && data.result) {
+          lastAuditId = data.result.audit_id || "";
+          if (p10LightBadge) p10LightBadge.textContent = data.result.overall_light || "GREEN";
+          clearNode(p10FindingsList);
+          (data.result.rule_findings || []).forEach(function (f) {
+            var li = document.createElement("li");
+            li.textContent = "[" + (f.severity || "INFO") + "] " + (f.message || "");
+            p10FindingsList.appendChild(li);
+          });
+        }
+      });
+    });
+  }
+
+  function sendRationalityDecision(decision) {
+    if (!lastAuditId) return;
+    fetch("/api/clinic-assist/rationality/" + encodeURIComponent(lastAuditId) + "/decision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: decision })
+    });
+  }
+
+  if (p10AcceptBtn) p10AcceptBtn.addEventListener("click", function () { sendRationalityDecision("accepted"); });
+  if (p10OverrideBtn) p10OverrideBtn.addEventListener("click", function () { sendRationalityDecision("overridden"); });
+
+  if (p10HandoffGenBtn) {
+    p10HandoffGenBtn.addEventListener("click", function () {
+      var pk = selectedItem && selectedItem.patient_key ? selectedItem.patient_key : "";
+      if (!pk) return;
+      fetch("/api/clinic-assist/handoffs/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ patient_key: pk, visit_date: dateInput.value || todayTaipeiISO() })
+      }).then(function (r) { return r.json(); }).then(function (data) {
+        if (data && data.handoff) {
+          lastHandoffId = data.handoff.handoff_id || "";
+          if (p10HandoffPre) p10HandoffPre.textContent = JSON.stringify(data.handoff, null, 2);
+        }
+      });
+    });
+  }
+
+  if (p10HandoffCopyBtn && p10HandoffPre) {
+    p10HandoffCopyBtn.addEventListener("click", function () {
+      if (navigator.clipboard && p10HandoffPre.textContent) {
+        navigator.clipboard.writeText(p10HandoffPre.textContent);
+      }
+    });
+  }
+
+  function dispatchHandoff(action) {
+    if (!lastHandoffId) return;
+    var pk = selectedItem && selectedItem.patient_key ? selectedItem.patient_key : "";
+    fetch("/api/clinic-assist/handoffs/" + encodeURIComponent(lastHandoffId) + "/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: action, patient_key: pk })
+    });
+  }
+
+  if (p10HandoffHisBtn) p10HandoffHisBtn.addEventListener("click", function () { dispatchHandoff("his_writeback"); });
+  if (p10HandoffCrmBtn) p10HandoffCrmBtn.addEventListener("click", function () { dispatchHandoff("crm_preschedule"); });
+  if (p10CompanionList) renderSelfPayCompanion([], []);
 })();
