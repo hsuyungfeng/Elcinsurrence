@@ -870,17 +870,65 @@
     }
   }
 
+  function getSelectedLeadBinding() {
+    if (typeof activeIntakeId === "undefined" || !activeIntakeId) return { lead_id: "", crm_chart_no: "" };
+    var found = (allItems || []).find(function (it) { return it.intake_id === activeIntakeId; });
+    if (!found) return { lead_id: "", crm_chart_no: "" };
+    var lead = found.lead || found;
+    return {
+      lead_id: String(lead.lead_id || found.lead_id || ""),
+      crm_chart_no: String(lead.crm_chart_no || found.crm_chart_no || "")
+    };
+  }
+
+  function sendCompanionFeedback(itemKey, accepted) {
+    var pk = getSelectedPatientKey();
+    var refId = (typeof activeIntakeId !== "undefined" && activeIntakeId) ? activeIntakeId : pk;
+    if (!refId || !itemKey) return;
+    fetch("/api/clinic-assist/selfpay/companion/feedback", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_ref_id: refId,
+        item_key: itemKey,
+        accepted: Boolean(accepted)
+      })
+    });
+  }
+
+  function appendCompanionFeedbackButtons(li, itemKey) {
+    if (!itemKey) return;
+    var acceptBtn = document.createElement("button");
+    acceptBtn.type = "button";
+    acceptBtn.className = "ca-btn";
+    acceptBtn.textContent = "採納";
+    acceptBtn.addEventListener("click", function () { sendCompanionFeedback(itemKey, true); });
+    var skipBtn = document.createElement("button");
+    skipBtn.type = "button";
+    skipBtn.className = "ca-btn";
+    skipBtn.textContent = "略過";
+    skipBtn.addEventListener("click", function () { sendCompanionFeedback(itemKey, false); });
+    li.appendChild(document.createTextNode(" "));
+    li.appendChild(acceptBtn);
+    li.appendChild(document.createTextNode(" "));
+    li.appendChild(skipBtn);
+  }
+
   function renderSelfPayCompanion(catalogItems, literatureItems) {
     if (!p10CompanionList) return;
     clearNode(p10CompanionList);
     (catalogItems || []).forEach(function (item) {
       var li = document.createElement("li");
+      var key = String(item.item_code || item.name || "");
       li.textContent = "[本院白名單] " + (item.name || item.item_code || "");
+      appendCompanionFeedbackButtons(li, key);
       p10CompanionList.appendChild(li);
     });
     (literatureItems || []).slice(0, 2).forEach(function (item) {
       var li = document.createElement("li");
+      var key = String(item.item_code || item.name || "");
       li.textContent = "[非本院常備（需外購／轉介）] " + (item.name || "") + " - " + (item.rationale || "");
+      appendCompanionFeedbackButtons(li, key);
       p10CompanionList.appendChild(li);
     });
   }
@@ -947,15 +995,43 @@
 
   function dispatchHandoff(action) {
     if (!lastHandoffId) return;
-      var pk = getSelectedPatientKey();
+    var pk = getSelectedPatientKey();
+    var payload = { action: action, patient_key: pk };
+    if (action === "crm_preschedule") {
+      var binding = getSelectedLeadBinding();
+      if (!binding.lead_id && !binding.crm_chart_no) {
+        if (p10HandoffPre) p10HandoffPre.textContent = "尚未綁定 CRM 假名病歷號（Fail-Closed）";
+        return;
+      }
+      if (binding.lead_id) payload.lead_id = binding.lead_id;
+      if (binding.crm_chart_no) payload.crm_chart_no = binding.crm_chart_no;
+      payload.dry_run = true;
+    }
     fetch("/api/clinic-assist/handoffs/" + encodeURIComponent(lastHandoffId) + "/dispatch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: action, patient_key: pk })
+      body: JSON.stringify(payload)
     });
   }
 
+  var p10HandoffAcceptBtn = document.getElementById("ca-handoff-accept-btn");
+  var p10CompanionBtn = document.getElementById("ca-selfpay-companion-btn");
+  if (p10HandoffAcceptBtn) p10HandoffAcceptBtn.addEventListener("click", function () { dispatchHandoff("accept"); });
   if (p10HandoffHisBtn) p10HandoffHisBtn.addEventListener("click", function () { dispatchHandoff("his_writeback"); });
   if (p10HandoffCrmBtn) p10HandoffCrmBtn.addEventListener("click", function () { dispatchHandoff("crm_preschedule"); });
+  if (p10CompanionBtn) {
+    p10CompanionBtn.addEventListener("click", function () {
+      var pk = getSelectedPatientKey();
+      fetch("/api/clinic-assist/selfpay/companion", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intake_id: (typeof activeIntakeId !== "undefined" ? activeIntakeId : ""), patient_key: pk })
+      }).then(function (r) { return r.json(); }).then(function (data) {
+        if (data && data.ok) {
+          renderSelfPayCompanion(data.clinic_catalog || [], data.literature_non_formulary || []);
+        }
+      });
+    });
+  }
   if (p10CompanionList) renderSelfPayCompanion([], []);
 })();

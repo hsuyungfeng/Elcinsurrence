@@ -1120,21 +1120,37 @@ def clinic_assist_handoffs_by_patient(patient_key: str):
 
 @bp.route("/api/clinic-assist/handoffs/<handoff_id>/dispatch", methods=["POST"])
 def clinic_assist_handoffs_dispatch(handoff_id: str):
-    """依醫師確認執行 HIS 備忘欄回寫或以 target_system='crm_preschedule' 派送至 Outbox。"""
+    """依醫師確認執行 HIS 備忘欄回寫、採納記錄或派送至 CRM Outbox。"""
     data = request.get_json(silent=True) or {}
     action = str(data.get("action") or "").strip()
-    if action not in {"his_writeback", "crm_preschedule"}:
-        return jsonify({"status": "error", "message": "action must be his_writeback or crm_preschedule"}), 400
+    if action not in {"his_writeback", "crm_preschedule", "accept"}:
+        return jsonify({"status": "error", "message": "action must be his_writeback, crm_preschedule, or accept"}), 400
 
     ca_root = str(_get_clinic_assist_root())
     if ca_root not in sys.path:
         sys.path.insert(0, ca_root)
     from src.clinic_assist.clinic_config import get_default_clinic_id
     from src.clinic_assist.handoff_engine import dispatch_handoff_to_crm_outbox
+    from src.clinic_assist.learning_loop import record_handoff_acceptance
 
     clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
     conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
     try:
+        if action == "accept":
+            accepted = bool(data.get("accepted", True))
+            record_handoff_acceptance(
+                conn,
+                clinic_id=clinic_id,
+                handoff_id=handoff_id,
+                accepted=accepted,
+            )
+            return jsonify({
+                "ok": True,
+                "handoff_id": handoff_id,
+                "event_domain": "handoff_accept",
+                "accepted": accepted,
+            }), 200
+
         if action == "his_writeback":
             now_iso = datetime.now().isoformat()
             cur = conn.execute(
@@ -1149,6 +1165,7 @@ def clinic_assist_handoffs_dispatch(handoff_id: str):
         patient_key = str(data.get("patient_key") or "").strip()
         if not patient_key:
             return jsonify({"status": "error", "message": "patient_key is required for crm_preschedule"}), 400
+        dry_run = bool(data.get("dry_run", True))
         try:
             res = dispatch_handoff_to_crm_outbox(
                 conn=conn,
@@ -1158,6 +1175,7 @@ def clinic_assist_handoffs_dispatch(handoff_id: str):
                 crm_chart_no=data.get("crm_chart_no"),
                 lead_id=data.get("lead_id"),
                 suggested_date=data.get("suggested_date"),
+                dry_run=dry_run,
             )
         except ValueError as exc:
             return jsonify({"status": "error", "message": str(exc)}), 400
@@ -1165,4 +1183,76 @@ def clinic_assist_handoffs_dispatch(handoff_id: str):
             return jsonify({"status": "error", "message": "handoff_id not found"}), 404
     finally:
         conn.close()
-    return jsonify({"status": "ok", "dispatch": res}), 200
+    return jsonify({
+        "ok": True,
+        "status": "ok",
+        "handoff_id": handoff_id,
+        "outbox_id": res["outbox_id"],
+        "state": res.get("state", "dry_run"),
+        "dry_run": res.get("dry_run", dry_run),
+        "dispatch": res,
+    }), 200
+
+
+@bp.route("/api/clinic-assist/selfpay/companion", methods=["POST"])
+def clinic_assist_selfpay_companion():
+    """產出臨床自費互補建議（院內品項 + 文獻非處方 <= 2）。"""
+    data = request.get_json(silent=True) or {}
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.selfpay_companion import recommend_clinical_selfpay_companion
+
+    clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
+    rationality_audit = data.get("rationality_audit") or {}
+    handoff = data.get("handoff") or {}
+    res = recommend_clinical_selfpay_companion(
+        clinic_id=clinic_id,
+        rationality_audit=rationality_audit,
+        handoff=handoff,
+    )
+    lit = list(res.get("literature_non_formulary") or [])[:2]
+    return jsonify({
+        "ok": True,
+        "clinic_catalog": list(res.get("clinic_catalog") or []),
+        "literature_non_formulary": lit,
+    }), 200
+
+
+@bp.route("/api/clinic-assist/selfpay/companion/feedback", methods=["POST"])
+def clinic_assist_selfpay_companion_feedback():
+    """記錄醫師對自費互補建議的採納／略過回饋（冪等 upsert）。"""
+    data = request.get_json(silent=True) or {}
+    source_ref_id = str(data.get("source_ref_id") or "").strip()
+    item_key = str(data.get("item_key") or "").strip()
+    if not source_ref_id or not item_key:
+        return jsonify({"status": "error", "message": "source_ref_id and item_key are required"}), 400
+
+    ca_root = str(_get_clinic_assist_root())
+    if ca_root not in sys.path:
+        sys.path.insert(0, ca_root)
+    from src.clinic_assist.clinic_config import get_default_clinic_id
+    from src.clinic_assist.learning_loop import record_selfpay_clinical_feedback
+
+    clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
+    accepted = bool(data.get("accepted", True))
+    context_key = str(data.get("context_key") or "")
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    try:
+        record_selfpay_clinical_feedback(
+            conn,
+            clinic_id=clinic_id,
+            source_ref_id=source_ref_id,
+            item_key=item_key,
+            accepted=accepted,
+            context_key=context_key,
+        )
+    finally:
+        conn.close()
+    return jsonify({
+        "ok": True,
+        "event_domain": "selfpay_clinical_feedback",
+        "item_key": item_key,
+        "accepted": accepted,
+    }), 200
