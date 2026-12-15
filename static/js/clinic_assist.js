@@ -857,6 +857,12 @@
   var lastAuditId = "";
   var lastHandoffId = "";
 
+  function getSelectedPatientKey() {
+    if (typeof selectedIntakeId === "undefined" || !selectedIntakeId) return "";
+    var found = (allItems || []).find(function (it) { return it.intake_id === selectedIntakeId; });
+    return found && (found.patient_key || found.patientKey) ? (found.patient_key || found.patientKey) : "";
+  }
+
   function clearNode(node) {
     if (!node) return;
     while (node.firstChild) {
@@ -881,7 +887,7 @@
 
   if (p10AuditBtn) {
     p10AuditBtn.addEventListener("click", function () {
-      var pk = selectedItem && selectedItem.patient_key ? selectedItem.patient_key : "";
+        var pk = getSelectedPatientKey();
       if (!pk) return;
       fetch("/api/clinic-assist/rationality/audit", {
         method: "POST",
@@ -916,7 +922,7 @@
 
   if (p10HandoffGenBtn) {
     p10HandoffGenBtn.addEventListener("click", function () {
-      var pk = selectedItem && selectedItem.patient_key ? selectedItem.patient_key : "";
+        var pk = getSelectedPatientKey();
       if (!pk) return;
       fetch("/api/clinic-assist/handoffs/generate", {
         method: "POST",
@@ -941,7 +947,7 @@
 
   function dispatchHandoff(action) {
     if (!lastHandoffId) return;
-    var pk = selectedItem && selectedItem.patient_key ? selectedItem.patient_key : "";
+      var pk = getSelectedPatientKey();
     fetch("/api/clinic-assist/handoffs/" + encodeURIComponent(lastHandoffId) + "/dispatch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
