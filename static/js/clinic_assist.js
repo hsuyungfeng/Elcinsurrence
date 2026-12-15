@@ -858,8 +858,8 @@
   var lastHandoffId = "";
 
   function getSelectedPatientKey() {
-    if (typeof selectedIntakeId === "undefined" || !selectedIntakeId) return "";
-    var found = (allItems || []).find(function (it) { return it.intake_id === selectedIntakeId; });
+    if (typeof activeIntakeId === "undefined" || !activeIntakeId) return "";
+    var found = (allItems || []).find(function (it) { return it.intake_id === activeIntakeId; });
     return found && (found.patient_key || found.patientKey) ? (found.patient_key || found.patientKey) : "";
   }
 
