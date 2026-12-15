@@ -212,3 +212,77 @@ def test_phase10_api_endpoints_smoke(client, monkeypatch) -> None:
         json={"action": "crm_preschedule", "patient_key": "pk-smoke-1", "crm_chart_no": "CRM-SMOKE-1"},
     )
     assert r5_ok.status_code == 200
+
+
+def test_phase10_5_api_endpoints_and_idempotency(client, monkeypatch) -> None:
+    """Phase 10.5: accept, selfpay/companion, selfpay/companion/feedback, and CRM re-dispatch idempotency."""
+    monkeypatch.setenv("CRMSCHEDULE_HMAC_SECRET", "test-hmac-secret")
+    test_client, db_path = client
+
+    # Generate handoff
+    r_gen = test_client.post(
+        "/api/clinic-assist/handoffs/generate",
+        json={"patient_key": "pk-105-1", "visit_date": "2026-12-15", "diagnoses": ["I10"]},
+    )
+    assert r_gen.status_code == 200
+    handoff_id = r_gen.get_json()["handoff"]["handoff_id"]
+
+    # 1. dispatch(action='accept')
+    r_acc = test_client.post(
+        f"/api/clinic-assist/handoffs/{handoff_id}/dispatch",
+        json={"action": "accept", "accepted": True},
+    )
+    assert r_acc.status_code == 200
+    assert r_acc.get_json()["event_domain"] == "handoff_accept"
+
+    # 2. POST /api/clinic-assist/selfpay/companion (literature_non_formulary <= 2)
+    r_comp = test_client.post(
+        "/api/clinic-assist/selfpay/companion",
+        json={
+            "patient_key": "pk-105-1",
+            "literature_suggestions": [
+                {"name": "Lit A", "rationale": "r1"},
+                {"name": "Lit B", "rationale": "r2"},
+                {"name": "Lit C", "rationale": "r3"},
+            ],
+        },
+    )
+    assert r_comp.status_code == 200
+    comp_data = r_comp.get_json()
+    assert comp_data["ok"] is True
+    assert isinstance(comp_data["clinic_catalog"], list)
+    assert len(comp_data["literature_non_formulary"]) <= 2
+
+    # 3. POST /api/clinic-assist/selfpay/companion/feedback
+    r_fb = test_client.post(
+        "/api/clinic-assist/selfpay/companion/feedback",
+        json={
+            "source_ref_id": "intake-105-1",
+            "patient_key": "pk-105-1",
+            "item_key": "SP-001",
+            "accepted": True,
+        },
+    )
+    assert r_fb.status_code == 200
+    assert r_fb.get_json()["event_domain"] == "selfpay_clinical_feedback"
+
+    # 4. Same handoff re-dispatch CRM idempotency (200, same outbox_id)
+    import sqlite3
+
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            "INSERT INTO clinic_assist_selfpay_leads (lead_id, intake_id, patient_key, clinic_id, crm_chart_no, created_at, updated_at) "
+            "VALUES ('lead-105-1', 'intake-105-1', 'pk-105-1', 'default', 'CRM-105-1', '2026-12-15T00:00:00Z', '2026-12-15T00:00:00Z')"
+        )
+        conn.commit()
+    r_crm_1 = test_client.post(
+        f"/api/clinic-assist/handoffs/{handoff_id}/dispatch",
+        json={"action": "crm_preschedule", "patient_key": "pk-105-1"},
+    )
+    r_crm_2 = test_client.post(
+        f"/api/clinic-assist/handoffs/{handoff_id}/dispatch",
+        json={"action": "crm_preschedule", "patient_key": "pk-105-1"},
+    )
+    assert r_crm_1.status_code == 200
+    assert r_crm_2.status_code == 200
+    assert r_crm_1.get_json()["outbox_id"] == r_crm_2.get_json()["outbox_id"]

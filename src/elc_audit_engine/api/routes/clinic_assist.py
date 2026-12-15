@@ -1134,17 +1134,28 @@ def clinic_assist_handoffs_dispatch(handoff_id: str):
         dispatch_handoff_to_crm_outbox,
         record_handoff_acceptance,
     )
+    from src.clinic_assist.sync_repo import OutboxConflictError
 
     clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
     conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
     try:
         if action == "accept":
             accepted = bool(data.get("accepted", True))
+            patient_key = str(data.get("patient_key") or "").strip()
+            if not patient_key:
+                row = conn.execute(
+                    "SELECT patient_key FROM clinic_assist_handoffs WHERE handoff_id = ?",
+                    (handoff_id,),
+                ).fetchone()
+                patient_key = str(row[0]).strip() if row and row[0] else ""
+            if not patient_key:
+                return jsonify({"status": "error", "message": "patient_key is required for accept"}), 400
             record_handoff_acceptance(
-                conn,
-                clinic_id=clinic_id,
+                conn=conn,
                 handoff_id=handoff_id,
+                patient_key=patient_key,
                 accepted=accepted,
+                clinic_id=clinic_id,
             )
             return jsonify({
                 "ok": True,
@@ -1179,6 +1190,8 @@ def clinic_assist_handoffs_dispatch(handoff_id: str):
                 suggested_date=data.get("suggested_date"),
                 dry_run=dry_run,
             )
+        except OutboxConflictError as exc:
+            return jsonify({"status": "error", "message": str(exc)}), 409
         except ValueError as exc:
             return jsonify({"status": "error", "message": str(exc)}), 400
         except KeyError:
@@ -1207,17 +1220,24 @@ def clinic_assist_selfpay_companion():
     from src.clinic_assist.selfpay_analyzer import recommend_clinical_selfpay_companion
 
     clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
-    rationality_audit = data.get("rationality_audit") or {}
-    handoff = data.get("handoff") or {}
-    res = recommend_clinical_selfpay_companion(
-        clinic_id=clinic_id,
-        rationality_audit=rationality_audit,
-        handoff=handoff,
-    )
-    lit = list(res.get("literature_non_formulary") or [])[:2]
+    rationality_result = data.get("rationality_audit") or data.get("rationality_result")
+    handoff_sheet = data.get("handoff") or data.get("handoff_sheet")
+    literature_suggestions = data.get("literature_suggestions")
+    conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
+    try:
+        res = recommend_clinical_selfpay_companion(
+            conn=conn,
+            clinic_id=clinic_id,
+            rationality_result=rationality_result,
+            handoff_sheet=handoff_sheet,
+            literature_suggestions=literature_suggestions,
+        )
+    finally:
+        conn.close()
+    lit = list(res.get("literature_recommendations") or [])[:2]
     return jsonify({
         "ok": True,
-        "clinic_catalog": list(res.get("clinic_catalog") or []),
+        "clinic_catalog": list(res.get("catalog_recommendations") or []),
         "literature_non_formulary": lit,
     }), 200
 
@@ -1239,16 +1259,16 @@ def clinic_assist_selfpay_companion_feedback():
 
     clinic_id = str(data.get("clinic_id") or get_default_clinic_id())
     accepted = bool(data.get("accepted", True))
-    context_key = str(data.get("context_key") or "")
+    patient_key = str(data.get("patient_key") or source_ref_id).strip()
     conn = sqlite3.connect(str(case_store().db_path), timeout=3.0)
     try:
         record_selfpay_clinical_feedback(
-            conn,
-            clinic_id=clinic_id,
-            source_ref_id=source_ref_id,
+            conn=conn,
             item_key=item_key,
+            patient_key=patient_key,
             accepted=accepted,
-            context_key=context_key,
+            source_ref_id=source_ref_id,
+            clinic_id=clinic_id,
         )
     finally:
         conn.close()
