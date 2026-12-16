@@ -15,7 +15,9 @@ import logging
 import os
 import re
 import sqlite3
+import sys
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from elc_audit_engine.cycles.store import _now_iso, get_cycle
@@ -25,6 +27,34 @@ logger = logging.getLogger("cycles.decision_bundle")
 
 _TAIPEI_TZ = timezone(timedelta(hours=8))
 _LIST_PREFIX_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)、])\s*")
+_DEFAULT_CLINIC_ASSIST_ROOT = "/home/hsu/Desktop/ClinicAssist"
+
+
+def _ensure_clinic_assist_on_path() -> Optional[Path]:
+    """冪等將 ClinicAssist 與其 src/ 加入 sys.path 及 sys.modules['src'].__path__。
+
+    不清除 sys.modules['src']，對既有模組零副作用；若 ca_src 不存在則回傳 None。
+    """
+    raw_root = str(os.environ.get("CLINIC_ASSIST_ROOT") or _DEFAULT_CLINIC_ASSIST_ROOT).strip()
+    ca_root = Path(raw_root)
+    ca_src = ca_root / "src"
+    if not ca_src.is_dir():
+        return None
+
+    ca_root_str = str(ca_root)
+    ca_src_str = str(ca_src)
+    if ca_root_str not in sys.path:
+        sys.path.insert(0, ca_root_str)
+    if ca_src_str not in sys.path:
+        sys.path.insert(0, ca_src_str)
+
+    src_mod = sys.modules.get("src")
+    if src_mod is not None and hasattr(src_mod, "__path__"):
+        src_path = src_mod.__path__
+        if ca_src_str not in src_path:
+            src_path.append(ca_src_str)
+
+    return ca_root
 
 
 def extract_care_plan_from_plan(plan_text: str) -> List[str]:
@@ -138,12 +168,13 @@ def _default_engine_runner(
     clinic_id: str,
 ) -> Dict[str, Any]:
     """動態匯入並依序呼叫 ClinicAssist Track 5 三引擎。"""
-    from clinic_assist.clinical.handoff import generate_handoff_sheet
-    from clinic_assist.clinical.rationality import audit_prescription_rationality
-    from clinic_assist.clinical.selfpay_companion import (
+    _ensure_clinic_assist_on_path()
+    from src.clinic_assist.clinical_snapshot import build_clinical_snapshot
+    from src.clinic_assist.handoff_engine import generate_handoff_sheet
+    from src.clinic_assist.rationality_auditor import audit_prescription_rationality
+    from src.clinic_assist.selfpay_analyzer import (
         recommend_clinical_selfpay_companion,
     )
-    from clinic_assist.clinical.snapshot import build_clinical_snapshot
 
     conn = sqlite3.connect(str(db_path), timeout=3.0)
     conn.row_factory = sqlite3.Row

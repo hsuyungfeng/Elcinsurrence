@@ -234,6 +234,8 @@ def test_run_cycle_decision_brain_success_and_fault_isolation(make_api_app, monk
     monkeypatch.setitem(sys.modules, "clinic_assist", None)
     monkeypatch.setitem(sys.modules, "clinic_assist.clinical", None)
     monkeypatch.setitem(sys.modules, "clinic_assist.clinical.snapshot", None)
+    monkeypatch.setitem(sys.modules, "src.clinic_assist", None)
+    monkeypatch.setitem(sys.modules, "src.clinic_assist.clinical_snapshot", None)
     unavailable = run_cycle_decision_brain(
         store,
         cycle["cycle_id"],
@@ -352,13 +354,25 @@ def test_live_encounter_api_actions_and_guards(make_api_app, monkeypatch):
     )
     assert r_crm.status_code == 400
 
-    # mock clinic_assist.clinical.handoff 驗證合法 handoff_crm_preschedule
-    fake_handoff_mod = types.ModuleType("clinic_assist.clinical.handoff")
-    fake_handoff_mod.dispatch_handoff_action = lambda conn, **kw: {"dispatched": True}
-    monkeypatch.setitem(sys.modules, "clinic_assist.clinical.handoff", fake_handoff_mod)
+    # mock src.clinic_assist.handoff_engine 驗證合法 handoff_crm_preschedule
+    fake_cfg_mod = types.ModuleType("src.clinic_assist.clinic_config")
+    fake_cfg_mod.get_default_clinic_id = lambda: "default-clinic"
+    fake_sync_mod = types.ModuleType("src.clinic_assist.sync_repo")
+    fake_sync_mod.OutboxConflictError = type("OutboxConflictError", (ValueError,), {})
+    fake_handoff_mod = types.ModuleType("src.clinic_assist.handoff_engine")
+    fake_handoff_mod.record_handoff_acceptance = lambda **kw: {"accepted": True}
+    fake_handoff_mod.dispatch_handoff_to_crm_outbox = lambda **kw: {"dispatched": True}
+    monkeypatch.setitem(sys.modules, "src.clinic_assist.clinic_config", fake_cfg_mod)
+    monkeypatch.setitem(sys.modules, "src.clinic_assist.sync_repo", fake_sync_mod)
+    monkeypatch.setitem(sys.modules, "src.clinic_assist.handoff_engine", fake_handoff_mod)
     r_crm_ok = client.post(
         f"/api/live/encounter/{cid}/action",
-        json={"action": "handoff_crm_preschedule", "crm_chart_no": "C-1001"},
+        json={
+            "action": "handoff_crm_preschedule",
+            "handoff_id": "HF-1001",
+            "patient_key": "PK-1001",
+            "crm_chart_no": "C-1001",
+        },
     )
     assert r_crm_ok.status_code == 200
     assert r_crm_ok.get_json()["result"]["dispatched"] is True

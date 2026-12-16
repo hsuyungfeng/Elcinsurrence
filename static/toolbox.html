@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Doctor Toolbox 工作台 — 智慧醫療決策與照護閉環</title>
+  <link rel="stylesheet" href="/static/css/toolbox.css">
+</head>
+<body>
+  <header class="tb-header">
+    <div class="tb-brand">
+      <span class="tb-logo">🧰</span>
+      <div>
+        <h1 class="tb-title">Doctor Toolbox 工作台</h1>
+        <p class="tb-subtitle">同源即時看診決策、跨次照護交班與自費／健保封存</p>
+      </div>
+    </div>
+
+    <div class="tb-header-controls">
+      <span id="stageBadge" class="tb-badge tb-badge-b1">B1 自費先行</span>
+      <button type="button" id="toggleStageBtn" class="tb-btn tb-btn-outline">切換至 B2 健保＋自費並行</button>
+      <span id="sseStatus" class="tb-sse-status">SSE 連線中…</span>
+      <button type="button" id="refreshBtn" class="tb-btn tb-btn-secondary">重新整理</button>
+      <nav id="nhiTrackLinks" class="tb-track-links is-hidden" data-stage-b2="true">
+        <a href="/?track=1" class="tb-link-btn">Track 1 預審</a>
+        <a href="/?track=2" class="tb-link-btn">Track 2 抽樣</a>
+        <a href="/?track=3" class="tb-link-btn">Track 3 申復</a>
+      </nav>
+      <a href="/" class="tb-link-btn">返回主工作台</a>
+    </div>
+  </header>
+
+  <div id="statusBanner" class="tb-banner is-hidden" role="status"></div>
+
+  <main class="tb-layout">
+    <aside class="tb-sidebar">
+      <div class="tb-sidebar-head">
+        <h2>即時看診循環</h2>
+        <span id="encounterCount" class="tb-count-pill">0</span>
+      </div>
+      <ul id="encounterList" class="tb-encounter-list"></ul>
+    </aside>
+
+    <section class="tb-workspace">
+      <div id="emptyState" class="tb-empty-state">
+        <p>請從左側選擇一個看診循環，或等待即時看診事件推播。</p>
+      </div>
+
+      <div id="bundleView" class="tb-bundle-view is-hidden">
+        <div class="tb-toolbar">
+          <div>
+            <strong id="activeCycleLabel">Cycle: -</strong>
+            <span id="activeStateBadge" class="tb-pill">-</span>
+          </div>
+          <div class="tb-toolbar-actions">
+            <button type="button" id="rerunBrainBtn" class="tb-btn tb-btn-secondary">重跑決策大腦</button>
+            <button type="button" id="commitSelfpayBtn" class="tb-btn tb-btn-primary">封存自費紀錄 (B1)</button>
+            <button type="button" id="commitParallelBtn" class="tb-btn tb-btn-accent is-hidden" data-stage-b2="true">健保＋自費並行封存 (B2)</button>
+          </div>
+        </div>
+
+        <div class="tb-grid">
+          <article class="tb-card">
+            <h3>SOAP 摘要</h3>
+            <dl class="tb-soap-dl">
+              <dt>S (主訴)</dt>
+              <dd id="soapS">-</dd>
+              <dt>O (客觀)</dt>
+              <dd id="soapO">-</dd>
+              <dt>A (評估)</dt>
+              <dd id="soapA">-</dd>
+              <dt>P (計畫)</dt>
+              <dd id="soapP">-</dd>
+            </dl>
+          </article>
+
+          <article id="nhiRationalityCard" class="tb-card is-hidden" data-stage-b2="true">
+            <div class="tb-card-head">
+              <h3>健保照護計畫終檢</h3>
+              <span id="auditLightBadge" class="tb-pill">-</span>
+            </div>
+            <div id="rationalityFindings" class="tb-list-box"></div>
+            <div class="tb-card-actions">
+              <input type="text" id="overrideReasonInput" class="tb-input" placeholder="維持原處方理由（選填）">
+              <button type="button" id="auditAcceptBtn" class="tb-btn tb-btn-primary">採納修正</button>
+              <button type="button" id="auditOverrideBtn" class="tb-btn tb-btn-secondary">維持原處方</button>
+            </div>
+          </article>
+
+          <article class="tb-card">
+            <div class="tb-card-head">
+              <h3>跨次照護交班本</h3>
+              <span id="handoffIdLabel" class="tb-muted">-</span>
+            </div>
+            <div id="handoffBody" class="tb-list-box"></div>
+            <div class="tb-card-actions">
+              <button type="button" id="handoffAcceptBtn" class="tb-btn tb-btn-primary">採納交班</button>
+              <input type="text" id="crmChartNoInput" class="tb-input" placeholder="CRM 病歷號 (crm_chart_no)">
+              <button type="button" id="handoffCrmBtn" class="tb-btn tb-btn-secondary">CRM 預排程 (Dry-Run)</button>
+            </div>
+          </article>
+
+          <article class="tb-card">
+            <div class="tb-card-head">
+              <h3>自費白名單與文獻互補建議</h3>
+              <span id="selfpayCountLabel" class="tb-muted">0 項</span>
+            </div>
+            <div id="selfpayList" class="tb-list-box"></div>
+          </article>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/toolbox.js"></script>
+</body>
+</html>

@@ -37,6 +37,7 @@ AUDIT_EXEMPT_ENDPOINTS = frozenset({
     "static",
     "clients.monitor_page",
     "clients.client_heartbeat",
+    "live_encounter.toolbox_page",
 })
 
 #: P1-5 縱深防禦：即使前端某處遺漏轉義，CSP 也擋掉外部腳本與資料外送。

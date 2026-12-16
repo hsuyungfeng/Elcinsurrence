@@ -29,6 +29,8 @@ ALLOWED_SSE_FIELDS = frozenset(
         "selfpay_count",
         "job_id",
         "writeback_status",
+        "toolbox_stage",
+        "record_scope",
     }
 )
 
