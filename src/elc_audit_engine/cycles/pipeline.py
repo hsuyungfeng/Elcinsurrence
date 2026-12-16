@@ -402,6 +402,49 @@ def run_cycle_auto_pipeline(
         logger.warning("Auto pipeline submit failed: cycle_id=%s err=%s", cycle_id, type(exc).__name__)
         return {"status": "error", "cycle_id": cycle_id, "error_code": "DRAFT_SUBMIT_ERROR"}
 
+    # Phase 41: 推播 soap_ready（Zero-PHI）並視設定自動觸發 Track 5 決策大腦
+    try:
+        from elc_audit_engine.live_events import get_live_event_bus
+
+        get_live_event_bus().publish(
+            "soap_ready",
+            {
+                "cycle_id": cycle_id,
+                "draft_id": draft_id,
+                "machine_id": updated_cycle.get("machine_id"),
+                "room_id": updated_cycle.get("room_id"),
+                "state": updated_cycle.get("state"),
+            },
+            machine_id=updated_cycle.get("machine_id"),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Live event soap_ready publish failed: cycle_id=%s err=%s",
+            cycle_id,
+            type(exc).__name__,
+        )
+
+    try:
+        from elc_audit_engine.cycles.decision_bundle import (
+            is_auto_brain_enabled,
+            run_cycle_decision_brain,
+        )
+
+        if is_auto_brain_enabled():
+            run_cycle_decision_brain(
+                store,
+                cycle_id,
+                soap=draft_payload["soap"],
+                icd10_codes=icd10_codes[:200],
+                actor=actor,
+            )
+    except Exception as exc:
+        logger.warning(
+            "Auto decision brain failed: cycle_id=%s err=%s",
+            cycle_id,
+            type(exc).__name__,
+        )
+
     total_elapsed = round(time.monotonic() - t0, 2)
     logger.info(
         "Auto pipeline completed: cycle_id=%s draft_id=%s state=%s created=%s asr_model=%s elapsed_s=%.2f",

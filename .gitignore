@@ -84,3 +84,6 @@ data/DoctorToolbox_SOAP_training_*/
 data/**/*.wav
 # 本機含真實門診譯文之實測報告（含 PHI，不可提交）
 E4Btest.md
+
+# Recording cycle audio/transcript artifacts (contains PHI)
+data/cycles/

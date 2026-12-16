@@ -10,6 +10,7 @@ from .cycle_chunks import bp as cycle_chunks_bp
 from .cycles import bp as cycles_bp
 from .emr_packaging import bp as emr_packaging_bp
 from .his_integration import bp as his_bp
+from .live_encounter import bp as live_encounter_bp
 from .misc import bp as misc_bp
 from .monthly import bp as monthly_bp
 from .printing import bp as printing_bp
@@ -44,4 +45,5 @@ ALL_BLUEPRINTS = (
     clients_bp,
     status_bp,
     setup_bp,
+    live_encounter_bp,
 )
