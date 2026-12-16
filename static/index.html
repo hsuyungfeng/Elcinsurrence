@@ -37,6 +37,9 @@
         <button class="mode-btn active" id="tabMode4" data-action="switchWorkflowMode" data-arg="soap">
           🎙️ 4. 診間即時 SOAP (錄製監控 / 結構化病歷 / 法院證據包)
         </button>
+        <button class="mode-btn" id="tabMode5" data-action="switchWorkflowMode" data-arg="brain">
+          🧠 5. 臨床決策大腦
+        </button>
       </div>
 
       <button id="btnToggleDoctorMode" class="btn-action mode-toggle-btn" data-action="toggleDoctorMode" title="切換醫師模式與進階工程檢視">
@@ -812,6 +815,81 @@
         </div>
       </div>
 
+      <!-- Phase 40: Workflow 5 - 臨床決策大腦 (Tab 5) -->
+      <div class="view-container" id="workflow5View">
+        <div class="brain-context-bar" id="brainContextBar">
+          <div class="brain-context-info">
+            <span class="brain-context-badge" id="brainSourceBadge">尚未選取病患</span>
+            <span class="brain-context-summary" id="brainPatientSummary">請從左側邊欄或第 1–4 軌選取病患／門診案件，系統將自動帶入 SOAP、診斷碼與處方醫令。</span>
+          </div>
+          <div class="brain-context-controls">
+            <label for="brainVisitDate" class="brain-label">看診日期</label>
+            <input type="date" id="brainVisitDate" class="brain-date-input">
+          </div>
+        </div>
+
+        <div class="brain-grid">
+          <!-- 卡片 A：處方合理性終檢 -->
+          <section class="brain-card" id="brainCardRationality">
+            <div class="brain-card-header">
+              <div class="brain-card-title">
+                <span>🩺 處方合理性終檢</span>
+                <span class="brain-status-badge brain-badge-neutral" id="brainRationalityBadge">待檢驗</span>
+              </div>
+              <button type="button" class="btn-action brain-btn-primary" id="btnBrainRunAudit">執行處方終檢</button>
+            </div>
+            <div class="brain-card-body" id="brainRationalityBody">
+              <p class="brain-empty-hint">點擊「執行處方終檢」以檢核當前 SOAP、診斷碼與處方醫令之合理性。</p>
+            </div>
+            <div class="brain-card-actions" id="brainRationalityActions">
+              <button type="button" class="btn-action" id="btnBrainAcceptAudit" disabled>✅ 採納修正</button>
+              <input type="text" id="brainOverrideReason" class="brain-input" placeholder="覆寫理由（維持原處方時填寫）">
+              <button type="button" class="btn-action" id="btnBrainOverrideAudit" disabled>⚠️ 維持原處方</button>
+            </div>
+            <div class="brain-advanced-box advanced-only" id="brainRationalityAdvanced"></div>
+          </section>
+
+          <!-- 卡片 B：跨次交班本 -->
+          <section class="brain-card" id="brainCardHandoff">
+            <div class="brain-card-header">
+              <div class="brain-card-title">
+                <span>📋 跨次交班本</span>
+                <span class="brain-status-badge brain-badge-neutral" id="brainHandoffBadge">尚未生成</span>
+              </div>
+              <div class="brain-header-btns">
+                <button type="button" class="btn-action brain-btn-primary" id="btnBrainGenHandoff">生成交班本</button>
+                <button type="button" class="btn-action" id="btnBrainCopyHandoff" disabled>📋 複製摘要</button>
+              </div>
+            </div>
+            <div class="brain-card-body" id="brainHandoffBody">
+              <p class="brain-empty-hint">點擊「生成交班本」以彙整跨次就醫重點、用藥追蹤與待辦事項。</p>
+            </div>
+            <div class="brain-card-actions" id="brainHandoffActions">
+              <button type="button" class="btn-action" id="btnBrainHisWriteback" disabled>🏥 回寫 HIS</button>
+              <button type="button" class="btn-action" id="btnBrainAcceptHandoff" disabled>✅ 採納交班本</button>
+              <input type="text" id="brainCrmChartNo" class="brain-input brain-input-sm" placeholder="CRM 假名病歷號 (例: P001)">
+              <button type="button" class="btn-action" id="btnBrainCrmPreschedule" disabled>📅 派送 CRM 追蹤</button>
+            </div>
+            <div class="brain-advanced-box advanced-only" id="brainHandoffAdvanced"></div>
+          </section>
+
+          <!-- 卡片 C：臨床自費互補建議 -->
+          <section class="brain-card" id="brainCardSelfpay">
+            <div class="brain-card-header">
+              <div class="brain-card-title">
+                <span>💊 臨床自費互補建議</span>
+                <span class="brain-status-badge brain-badge-neutral" id="brainSelfpayBadge">待分析</span>
+              </div>
+              <button type="button" class="btn-action brain-btn-primary" id="btnBrainRunSelfpay">分析自費互補</button>
+            </div>
+            <div class="brain-card-body" id="brainSelfpayBody">
+              <p class="brain-empty-hint">點擊「分析自費互補」以取得本院白名單主力品項與文獻非處方補充建議。</p>
+            </div>
+            <div class="brain-advanced-box advanced-only" id="brainSelfpayAdvanced"></div>
+          </section>
+        </div>
+      </div>
+
     </section>
   </main>
 
@@ -864,6 +942,7 @@
     </div>
   </div>
 
+  <script src="/static/js/clinical_brain.js" defer></script>
   <script src="/static/js/workbench.js" defer></script>
 </body>
 </html>

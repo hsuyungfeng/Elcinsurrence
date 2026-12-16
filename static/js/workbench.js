@@ -144,6 +144,13 @@
     let monthlyBatches = [];
     let currentMonthlyBatchId = null;
     let currentSelectedCase = null;
+    let lastSelectedClinicalContext = null;
+
+    function syncClinicalBrainContext(ctx) {
+      if (!ctx || !ctx.patient_key) return;
+      lastSelectedClinicalContext = ctx;
+      window.ClinicalBrain?.setContext?.(ctx);
+    }
 
     let currentFacility = { code: '', name: '', address: '', physician_name: '' };
 
@@ -512,12 +519,16 @@
       document.getElementById('tabMode2').className = `mode-btn ${mode === 'appeal' ? 'active' : ''}`;
       const tab4 = document.getElementById('tabMode4');
       if (tab4) tab4.className = `mode-btn ${mode === 'soap' ? 'active' : ''}`;
+      const tab5 = document.getElementById('tabMode5');
+      if (tab5) tab5.className = `mode-btn ${mode === 'brain' ? 'active' : ''}`;
       
       document.getElementById('workflow3View').className = `view-container ${mode === 'monthly' ? 'active' : ''}`;
       document.getElementById('workflow1View').className = `view-container ${mode === 'sampling' ? 'active' : ''}`;
       document.getElementById('workflow2View').className = `view-container ${mode === 'appeal' ? 'active' : ''}`;
       const v4 = document.getElementById('workflow4View');
       if (v4) v4.className = `view-container ${mode === 'soap' ? 'active' : ''}`;
+      const v5 = document.getElementById('workflow5View');
+      if (v5) v5.className = `view-container ${mode === 'brain' ? 'active' : ''}`;
       
       if (mode === 'sampling') {
         document.getElementById('sidebarListTitle').innerText = '事前預審抽樣清單';
@@ -532,13 +543,21 @@
         const clrBtn = document.getElementById('btnSoapClearList');
         if (clrBtn) clrBtn.style.display = 'inline-block';
         initSoapWorkbench();
+      } else if (mode === 'brain') {
+        document.getElementById('sidebarListTitle').innerText = '診間門診病患清單';
+        const clrBtn = document.getElementById('btnSoapClearList');
+        if (clrBtn) clrBtn.style.display = 'none';
+        loadSoapPatientsList();
+        if (lastSelectedClinicalContext) {
+          window.ClinicalBrain?.setContext?.(lastSelectedClinicalContext);
+        }
       } else {
         document.getElementById('sidebarListTitle').innerText = '申報總檔批次清單';
         const clrBtn = document.getElementById('btnSoapClearList');
         if (clrBtn) clrBtn.style.display = 'none';
       }
 
-      if (mode !== 'soap') {
+      if (mode !== 'soap' && mode !== 'brain') {
         loadCaseData();
       }
     }
@@ -824,6 +843,17 @@
       if (aEl) aEl.value = a;
       if (pEl) pEl.value = p;
 
+      syncClinicalBrainContext({
+        patient_key: patient.id_card || patient.patient_key || patient.patient_name || '',
+        visit_date: enc.visit_date || new Date().toISOString().slice(0, 10),
+        source_label: '已帶入第 4 軌門診病歷',
+        soap: { s: s, o: o, a: a, p: p },
+        diagnoses: Array.isArray(enc.diagnoses)
+          ? enc.diagnoses
+          : (enc.icd10 ? String(enc.icd10).split(/[,;、\s]+/).map(x => x.trim()).filter(Boolean) : []),
+        proposed_orders: Array.isArray(enc.proposed_orders) ? enc.proposed_orders : (Array.isArray(enc.orders) ? enc.orders : [])
+      });
+
       // 4. 更新病患橫幅標題
       const headerTitle = document.getElementById('soapCurrentPatientHeader');
       if (headerTitle) {
@@ -986,6 +1016,17 @@
       if (oEl) oEl.value = o;
       if (aEl) aEl.value = a;
       if (pEl) pEl.value = p;
+
+      syncClinicalBrainContext({
+        patient_key: patient.id_card || patient.patient_key || patient.patient_name || '',
+        visit_date: enc.visit_date || new Date().toISOString().slice(0, 10),
+        source_label: '已帶入第 4 軌門診病歷',
+        soap: { s: s, o: o, a: a, p: p },
+        diagnoses: Array.isArray(enc.diagnoses)
+          ? enc.diagnoses
+          : (enc.icd10 ? String(enc.icd10).split(/[,;、\s]+/).map(x => x.trim()).filter(Boolean) : []),
+        proposed_orders: Array.isArray(enc.proposed_orders) ? enc.proposed_orders : (Array.isArray(enc.orders) ? enc.orders : [])
+      });
 
       const headerTitle = document.getElementById('soapCurrentPatientHeader');
       if (headerTitle) {
@@ -1693,6 +1734,15 @@
       currentSelectedCase = samplingCases.find(c => c.id === id);
       renderCaseList(samplingCases);
       if (!currentSelectedCase) return;
+
+      syncClinicalBrainContext({
+        patient_key: currentSelectedCase.patient_key || currentSelectedCase.id || '',
+        visit_date: currentSelectedCase.visit_date || new Date().toISOString().slice(0, 10),
+        source_label: '已帶入第 2 軌事前預審案件',
+        soap: currentSelectedCase.soap || { s: '', o: '', a: '', p: '' },
+        diagnoses: Array.isArray(currentSelectedCase.diagnoses) ? currentSelectedCase.diagnoses : [],
+        proposed_orders: currentSelectedCase.order_code ? [{ nhi_code: currentSelectedCase.order_code, name: currentSelectedCase.order_name || '' }] : []
+      });
 
       const orderNameStr = currentSelectedCase.order_name || currentSelectedCase.target_order_code || currentSelectedCase.order_code || '';
       document.getElementById('sOrderName').innerText = `${currentSelectedCase.order_code} - ${orderNameStr}`;
@@ -2507,6 +2557,15 @@
 
     async function runSamplingAudit() {
       if (!currentSelectedCase) return;
+
+      syncClinicalBrainContext({
+        patient_key: currentSelectedCase.patient_key || currentSelectedCase.id || '',
+        visit_date: currentSelectedCase.visit_date || new Date().toISOString().slice(0, 10),
+        source_label: '已帶入第 2 軌事前預審案件',
+        soap: currentSelectedCase.soap || { s: '', o: '', a: '', p: '' },
+        diagnoses: Array.isArray(currentSelectedCase.diagnoses) ? currentSelectedCase.diagnoses : [],
+        proposed_orders: currentSelectedCase.order_code ? [{ nhi_code: currentSelectedCase.order_code, name: currentSelectedCase.order_name || '' }] : []
+      });
       const res = await authFetch('/api/sampling/audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2619,6 +2678,15 @@
       renderCaseList(appealCases);
       if (!currentSelectedCase) return;
 
+      syncClinicalBrainContext({
+        patient_key: currentSelectedCase.patient_key || currentSelectedCase.id || '',
+        visit_date: currentSelectedCase.visit_date || new Date().toISOString().slice(0, 10),
+        source_label: '已帶入第 2 軌事前預審案件',
+        soap: currentSelectedCase.soap || { s: '', o: '', a: '', p: '' },
+        diagnoses: Array.isArray(currentSelectedCase.diagnoses) ? currentSelectedCase.diagnoses : [],
+        proposed_orders: currentSelectedCase.order_code ? [{ nhi_code: currentSelectedCase.order_code, name: currentSelectedCase.order_name || '' }] : []
+      });
+
       const orderNameStr = currentSelectedCase.order_name || currentSelectedCase.order_code || '';
       document.getElementById('aOrderName').innerText = `${currentSelectedCase.order_code} - ${orderNameStr} (核減 ${currentSelectedCase.deduct_amount || 0} 點)`;
       const dedReason = currentSelectedCase.deduction_reason || '病歷未載明肌腱撕裂之影像是項與術前評估，核減 3,200 點。';
@@ -2637,6 +2705,15 @@
 
     async function generateAppealDraft() {
       if (!currentSelectedCase) return;
+
+      syncClinicalBrainContext({
+        patient_key: currentSelectedCase.patient_key || currentSelectedCase.id || '',
+        visit_date: currentSelectedCase.visit_date || new Date().toISOString().slice(0, 10),
+        source_label: '已帶入第 2 軌事前預審案件',
+        soap: currentSelectedCase.soap || { s: '', o: '', a: '', p: '' },
+        diagnoses: Array.isArray(currentSelectedCase.diagnoses) ? currentSelectedCase.diagnoses : [],
+        proposed_orders: currentSelectedCase.order_code ? [{ nhi_code: currentSelectedCase.order_code, name: currentSelectedCase.order_name || '' }] : []
+      });
       const res = await authFetch('/api/appeal/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

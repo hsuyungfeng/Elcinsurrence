@@ -8,10 +8,12 @@ import pytest
 from elc_audit_engine.case_store import CaseStore, IllegalTransitionError
 
 
-def _fake_result(support_level, rule_found=True):
+def _fake_result(support_level, rule_found=True, llm_failed=None):
+    if llm_failed is None:
+        llm_failed = support_level is None and rule_found
     oj = SimpleNamespace(
-        support_level=support_level, rule_found=rule_found, narratives=(),
-        judgment=None, check_item=None,
+        support_level=support_level, rule_found=rule_found, llm_failed=llm_failed,
+        narratives=(), judgment=None, check_item=None,
     )
     return SimpleNamespace(comparison=SimpleNamespace(order_judgments=(oj,), records_degraded=True))
 
