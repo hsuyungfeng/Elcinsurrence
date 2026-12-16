@@ -626,12 +626,46 @@ def _launch_traffic_bar(
         except Exception as exc:
             logger.error("開啟 SOAP 確認視窗失敗（循環 %s）：%s", cycle_id, exc)
 
+    def _on_decision_alert(bundle: dict[str, Any]) -> None:
+        from deploy.windows_agent.traffic_bar.decision_overlay import show_decision_overlay
+
+        def _on_write_his(
+            cycle_id: str,
+            presented_hash: str,
+            edited_soap: dict[str, str],
+            include_handoff: bool,
+        ) -> dict[str, Any]:
+            return controller.submit_his_writeback(
+                cycle_id,
+                presented_content_hash=presented_hash,
+                reviewer_id=settings.reviewer_id,
+                soap=edited_soap,
+                include_handoff=include_handoff,
+            )
+
+        try:
+            show_decision_overlay(bundle, on_write_his=_on_write_his)
+        except Exception as exc:
+            logger.error("顯示決策卡失敗：%s", exc)
+
     controller = BarController(
         sv_client=sv_client,
         server_client=server_client,
         settings=settings,
         open_confirm_window=_open_confirm_window,
+        on_decision_alert=_on_decision_alert,
     )
+
+    sse_client = None
+    if getattr(settings, "enable_live_sse", True):
+        from deploy.windows_agent.traffic_bar.live_sse_client import LiveSSEClient
+
+        sse_client = LiveSSEClient(
+            base_url=server_url,
+            machine_id=settings.machine_id,
+            on_event=controller.enqueue_live_event,
+        )
+        sse_client.start()
 
     # 2. 系統匣圖示整合 (B5)
     tray_queue: queue.Queue[str] = queue.Queue()
@@ -647,6 +681,11 @@ def _launch_traffic_bar(
     try:
         run_traffic_bar(controller, settings, cfg_path)
     finally:
+        if sse_client is not None:
+            try:
+                sse_client.stop()
+            except Exception:
+                pass
         if supervisor:
             supervisor.stop()
         if tray_icon:

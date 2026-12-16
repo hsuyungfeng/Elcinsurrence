@@ -201,142 +201,150 @@ def run_backup(
         except Exception as exc:
             logger.warning("Failed to parse previous manifest %s: %s", latest_manifest_path, exc)
 
-    # 4. 建立來源檔案索引與 SQLite 一致性快照
-    source_index: Dict[str, Dict[str, Any]] = {}
-    sqlite_snapshots: Dict[str, Path] = {}
+    # 4. 建立來源檔案索引與 SQLite 一致性快照（於本機私有 0o700 暫存根目錄）
+    staging_root_raw = os.environ.get("ELC_BACKUP_TMPDIR", "").strip()
+    staging_root = Path(staging_root_raw) if staging_root_raw else (status_path.parent / ".backup_staging")
+    staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        os.chmod(staging_root, 0o700)
+    except OSError:
+        pass
 
-    if data_path.exists():
-        for root_str, _, files in os.walk(str(data_path)):
-            root_p = Path(root_str)
-            for fname in files:
-                # 排除暫存日誌與鎖定檔案
-                if fname.endswith(("-wal", "-shm", "-journal", ".tmp")):
-                    continue
-                file_p = root_p / fname
-                try:
-                    rel_parts = file_p.relative_to(data_path).parts
-                    relpath = "/".join(rel_parts)
-                except ValueError:
-                    continue
+    with tempfile.TemporaryDirectory(dir=str(staging_root)) as snap_dir_str:
+        snap_dir = Path(snap_dir_str)
+        source_index: Dict[str, Dict[str, Any]] = {}
+        sqlite_snapshots: Dict[str, Path] = {}
 
-                if fname.endswith((".sqlite3", ".db")):
-                    # 使用 SQLite backup API 寫入暫存快照
-                    snap_dir = Path(tempfile.gettempdir()) / "elc_backup_snaps"
-                    snap_dir.mkdir(parents=True, exist_ok=True)
-                    snap_p = snap_dir / f"snap_{stamp_str}_{fname}"
+        if data_path.exists():
+            for root_str, _, files in os.walk(str(data_path)):
+                root_p = Path(root_str)
+                for fname in files:
+                    # 排除暫存日誌與鎖定檔案
+                    if fname.endswith(("-wal", "-shm", "-journal", ".tmp")):
+                        continue
+                    file_p = root_p / fname
                     try:
-                        with sqlite3.connect(str(file_p)) as src_conn, sqlite3.connect(str(snap_p)) as dst_conn:
-                            src_conn.backup(dst_conn)
-                        sha = sha256_file(snap_p)
-                        sz = snap_p.stat().st_size
-                        source_index[relpath] = {"sha256": sha, "size": sz, "source_path": snap_p}
-                        sqlite_snapshots[relpath] = snap_p
-                    except Exception as exc:
-                        logger.error("SQLite backup failed for %s: %s", file_p, exc)
-                        _write_status_json(status_path, {
-                            "last_backup_at": stamp_str,
-                            "snapshot": stamp_str,
-                            "mode": "unknown",
-                            "free_bytes": free_bytes,
-                            "verified_files": 0,
-                            "error": f"資料庫快照失敗: {fname} ({exc})",
-                        })
-                        return 1
-                else:
-                    sha = sha256_file(file_p)
-                    sz = file_p.stat().st_size
-                    source_index[relpath] = {"sha256": sha, "size": sz, "source_path": file_p}
+                        rel_parts = file_p.relative_to(data_path).parts
+                        relpath = "/".join(rel_parts)
+                    except ValueError:
+                        continue
 
-    # 5. 計算增量計畫
-    plan = plan_incremental(source_index, previous_manifest)
-    mode = plan["mode"]
-    to_copy = plan["to_copy"]
-    manifest_files = plan["manifest_files"]
+                    if fname.endswith((".sqlite3", ".db")):
+                        # 使用 SQLite backup API 寫入私有暫存快照
+                        snap_p = snap_dir / f"snap_{stamp_str}_{fname}"
+                        try:
+                            with sqlite3.connect(str(file_p)) as src_conn, sqlite3.connect(str(snap_p)) as dst_conn:
+                                src_conn.backup(dst_conn)
+                            sha = sha256_file(snap_p)
+                            sz = snap_p.stat().st_size
+                            source_index[relpath] = {"sha256": sha, "size": sz, "source_path": snap_p}
+                            sqlite_snapshots[relpath] = snap_p
+                        except Exception as exc:
+                            logger.error("SQLite backup failed for %s: %s", file_p, exc)
+                            _write_status_json(status_path, {
+                                "last_backup_at": stamp_str,
+                                "snapshot": stamp_str,
+                                "mode": "unknown",
+                                "free_bytes": free_bytes,
+                                "verified_files": 0,
+                                "error": f"資料庫快照失敗: {fname} ({exc})",
+                            })
+                            return 1
+                    else:
+                        sha = sha256_file(file_p)
+                        sz = file_p.stat().st_size
+                        source_index[relpath] = {"sha256": sha, "size": sz, "source_path": file_p}
 
-    # 6. 設定目標路徑（full.partial / incr/$STAMP.partial）
-    if mode == "full":
-        target_partial = elc_backup_dir / "full.partial"
-        target_final = elc_backup_dir / "full"
-        loc_prefix = "full"
-    else:
-        target_partial = elc_backup_dir / "incr" / f"{stamp_str}.partial"
-        target_final = elc_backup_dir / "incr" / stamp_str
-        loc_prefix = f"incr/{stamp_str}"
+        # 5. 計算增量計畫
+        plan = plan_incremental(source_index, previous_manifest)
+        mode = plan["mode"]
+        to_copy = plan["to_copy"]
+        manifest_files = plan["manifest_files"]
 
-    if target_final.exists():
-        err_msg = f"備份目標已存在，拒絕覆寫: {target_final}"
-        logger.error(err_msg)
-        _write_status_json(status_path, {
-            "last_backup_at": stamp_str,
-            "snapshot": stamp_str,
-            "mode": mode,
-            "free_bytes": free_bytes,
-            "verified_files": 0,
-            "error": err_msg,
-        })
-        return 1
+        # 6. 設定目標路徑（full.partial / incr/$STAMP.partial）
+        if mode == "full":
+            target_partial = elc_backup_dir / "full.partial"
+            target_final = elc_backup_dir / "full"
+            loc_prefix = "full"
+        else:
+            target_partial = elc_backup_dir / "incr" / f"{stamp_str}.partial"
+            target_final = elc_backup_dir / "incr" / stamp_str
+            loc_prefix = f"incr/{stamp_str}"
 
-    target_partial.mkdir(parents=True, exist_ok=True)
-
-    # 7. 複製檔案並即時校驗雜湊
-    verified_files = 0
-    for relpath, meta in to_copy.items():
-        src_file = meta["source_path"]
-        expected_sha = meta["sha256"]
-
-        safe_relpath = _sanitize_for_exfat(relpath)
-        dst_file = target_partial / safe_relpath
-        dst_file.parent.mkdir(parents=True, exist_ok=True)
-
-        shutil.copyfile(str(src_file), str(dst_file))
-        actual_sha = sha256_file(dst_file)
-
-        if actual_sha != expected_sha:
-            err_msg = f"備份檔驗證失敗: {relpath} 雜湊不符 (期望 {expected_sha}, 實際 {actual_sha})"
+        if target_final.exists():
+            err_msg = f"備份目標已存在，拒絕覆寫: {target_final}"
             logger.error(err_msg)
             _write_status_json(status_path, {
                 "last_backup_at": stamp_str,
                 "snapshot": stamp_str,
                 "mode": mode,
                 "free_bytes": free_bytes,
-                "verified_files": verified_files,
+                "verified_files": 0,
                 "error": err_msg,
             })
             return 1
 
-        verified_files += 1
-        if manifest_files[relpath]["location"] is None:
-            manifest_files[relpath]["location"] = f"{loc_prefix}/{safe_relpath}"
+        target_partial.mkdir(parents=True, exist_ok=True)
 
-    # 8. 完成複製：將 .partial 重新命名為正式名稱
-    os.rename(str(target_partial), str(target_final))
+        # 7. 複製檔案並即時校驗雜湊
+        verified_files = 0
+        for relpath, meta in to_copy.items():
+            src_file = meta["source_path"]
+            expected_sha = meta["sha256"]
 
-    # 9. 寫出本次 manifest JSON
-    manifest_data = {
-        "stamp": stamp_str,
-        "mode": mode,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "verified_files": verified_files,
-        "files": manifest_files,
-    }
-    manifest_tmp = manifests_dir / f"{stamp_str}.json.tmp"
-    manifest_final = manifests_dir / f"{stamp_str}.json"
-    manifest_tmp.write_text(json.dumps(manifest_data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(str(manifest_tmp), str(manifest_final))
+            safe_relpath = _sanitize_for_exfat(relpath)
+            dst_file = target_partial / safe_relpath
+            dst_file.parent.mkdir(parents=True, exist_ok=True)
 
-    # 10. 寫出 backup-status.json
-    end_free_bytes = shutil.disk_usage(str(backup_root_path)).free
-    status_data = {
-        "last_backup_at": stamp_str,
-        "snapshot": stamp_str,
-        "mode": mode,
-        "free_bytes": end_free_bytes,
-        "verified_files": verified_files,
-        "status": "success",
-    }
-    _write_status_json(status_path, status_data)
-    logger.info("Backup %s (%s) completed successfully. Verified %d files.", stamp_str, mode, verified_files)
-    return 0
+            shutil.copyfile(str(src_file), str(dst_file))
+            actual_sha = sha256_file(dst_file)
+
+            if actual_sha != expected_sha:
+                err_msg = f"備份檔驗證失敗: {relpath} 雜湊不符 (期望 {expected_sha}, 實際 {actual_sha})"
+                logger.error(err_msg)
+                _write_status_json(status_path, {
+                    "last_backup_at": stamp_str,
+                    "snapshot": stamp_str,
+                    "mode": mode,
+                    "free_bytes": free_bytes,
+                    "verified_files": verified_files,
+                    "error": err_msg,
+                })
+                return 1
+
+            verified_files += 1
+            if manifest_files[relpath]["location"] is None:
+                manifest_files[relpath]["location"] = f"{loc_prefix}/{safe_relpath}"
+
+        # 8. 完成複製：將 .partial 重新命名為正式名稱
+        os.rename(str(target_partial), str(target_final))
+
+        # 9. 寫出本次 manifest JSON
+        manifest_data = {
+            "stamp": stamp_str,
+            "mode": mode,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "verified_files": verified_files,
+            "files": manifest_files,
+        }
+        manifest_tmp = manifests_dir / f"{stamp_str}.json.tmp"
+        manifest_final = manifests_dir / f"{stamp_str}.json"
+        manifest_tmp.write_text(json.dumps(manifest_data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(str(manifest_tmp), str(manifest_final))
+
+        # 10. 寫出 backup-status.json
+        end_free_bytes = shutil.disk_usage(str(backup_root_path)).free
+        status_data = {
+            "last_backup_at": stamp_str,
+            "snapshot": stamp_str,
+            "mode": mode,
+            "free_bytes": end_free_bytes,
+            "verified_files": verified_files,
+            "status": "success",
+        }
+        _write_status_json(status_path, status_data)
+        logger.info("Backup %s (%s) completed successfully. Verified %d files.", stamp_str, mode, verified_files)
+        return 0
 
 
 def main() -> None:

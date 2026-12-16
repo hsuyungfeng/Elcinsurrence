@@ -66,6 +66,8 @@ class AgentSettings:
     soapvoice_control_port: int = 18765
     facility_code: str = ""
     soapvoice_exe_path: str = ""
+    reviewer_id: str = ""
+    enable_live_sse: bool = True
 
 
 def bundled_template_path() -> Optional[Path]:
@@ -110,6 +112,8 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
                     bar_y=data.get("bar_y"),
                     soapvoice_control_port=data.get("soapvoice_control_port", 18765),
                     facility_code=data.get("facility_code", ""),
+                    reviewer_id=data.get("reviewer_id", ""),
+                    enable_live_sse=bool(data.get("enable_live_sse", True)),
                 )
                 save_settings(target_path, settings)
                 return settings
@@ -134,6 +138,8 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
             bar_y=data.get("bar_y"),
             soapvoice_control_port=data.get("soapvoice_control_port", 18765),
             facility_code=data.get("facility_code", ""),
+            reviewer_id=data.get("reviewer_id", ""),
+            enable_live_sse=bool(data.get("enable_live_sse", True)),
         )
     except Exception as exc:
         logger.warning(
@@ -164,6 +170,8 @@ def save_settings(path: Optional[Path], settings: AgentSettings) -> Path:
         "bar_y": settings.bar_y,
         "soapvoice_control_port": settings.soapvoice_control_port,
         "facility_code": settings.facility_code,
+        "reviewer_id": settings.reviewer_id,
+        "enable_live_sse": settings.enable_live_sse,
     }
 
     raw_json = json.dumps(data, indent=2, ensure_ascii=False)

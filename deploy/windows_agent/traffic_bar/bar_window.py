@@ -480,6 +480,14 @@ class TrafficBarWindow:
         if self._toast_message and time.time() > self._toast_clear_time:
             self._toast_message = None
 
+        # 排空背景 SSE 事件佇列（於 Tk 主執行緒處理）
+        drain_fn = getattr(self.controller, "drain_live_events", None)
+        if callable(drain_fn):
+            try:
+                drain_fn()
+            except Exception as exc:
+                logger.debug("drain_live_events error: %s", exc)
+
         # 輪詢 SoapVoice (約每 500ms 一次)
         try:
             self.controller.tick_soapvoice()

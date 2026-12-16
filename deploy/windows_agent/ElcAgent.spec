@@ -37,6 +37,8 @@ hiddenimports = [
     "deploy.windows_agent.traffic_bar.controller",
     "deploy.windows_agent.traffic_bar.server_client",
     "deploy.windows_agent.traffic_bar.soapvoice_client",
+    "deploy.windows_agent.traffic_bar.live_sse_client",
+    "deploy.windows_agent.traffic_bar.decision_overlay",
     # config/ 為 namespace 套件（無 __init__.py），PyInstaller 不會自動收集；
     # case_store 透過 `from config.settings import ...` 匯入，缺它會在校正精靈關閉後崩潰。
     "config",

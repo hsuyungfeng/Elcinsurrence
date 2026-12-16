@@ -224,3 +224,28 @@ class CycleServerClient:
 
         _, data = self._request("POST", "/api/clients/heartbeat", body=payload)
         return data
+
+    def get_decision_bundle(self, cycle_id: str) -> Dict[str, Any]:
+        """GET /api/live/encounter/{cycle_id}/decision-bundle - 取得 Phase 41 決策包。"""
+        _, data = self._request(
+            "GET",
+            f"/api/live/encounter/{urllib.parse.quote(cycle_id)}/decision-bundle",
+        )
+        return data
+
+    def dispatch_encounter_action(
+        self,
+        cycle_id: str,
+        action: str,
+        payload: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """POST /api/live/encounter/{cycle_id}/action - 派送診間動作（如 write_his_soap）。"""
+        body: Dict[str, Any] = {"action": action}
+        if payload:
+            body.update(payload)
+        _, data = self._request(
+            "POST",
+            f"/api/live/encounter/{urllib.parse.quote(cycle_id)}/action",
+            body=body,
+        )
+        return data

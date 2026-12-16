@@ -138,6 +138,33 @@ def dispatch_encounter_action(cycle_id: str):
     raise ApiError(f"不支援的 action: {action}", status=400)
 
 
+def format_handoff_note(handoff: Dict[str, Any]) -> str:
+    """將 ClinicAssist 結構化 handoff 或既有 summary/note 格式化為精簡中文交班摘要。"""
+    if not isinstance(handoff, dict) or not handoff:
+        return ""
+    for key in ("summary", "note"):
+        val = handoff.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+
+    parts: list[str] = []
+    field_labels = (
+        ("today_procedures", "今日處置"),
+        ("future_plan", "後續計畫"),
+        ("next_visit_checklist", "下次回診追蹤"),
+        ("red_flag_warnings", "紅旗警示"),
+    )
+    for field, label in field_labels:
+        raw = handoff.get(field)
+        if isinstance(raw, list):
+            items = [str(x).strip() for x in raw if str(x).strip()]
+            if items:
+                parts.append(f"{label}：{'、'.join(items)}")
+        elif isinstance(raw, str) and raw.strip():
+            parts.append(f"{label}：{raw.strip()}")
+    return "；".join(parts)
+
+
 def _handle_write_his_soap(store, cycle: Dict[str, Any], body: Dict[str, Any]):
     cycle_id = cycle["cycle_id"]
     reviewer_id = str(body.get("reviewer_id") or "").strip()
@@ -170,7 +197,7 @@ def _handle_write_his_soap(store, cycle: Dict[str, Any], body: Dict[str, Any]):
                 draft = store.get_soap_draft(cycle["draft_id"])
                 raw_soap = draft.get("soap") if isinstance(draft, dict) else getattr(draft, "soap", None)
                 base_soap = dict(raw_soap or {})
-            handoff_note = str(handoff.get("summary") or handoff.get("note") or "").strip()
+            handoff_note = format_handoff_note(handoff)
             if handoff_note:
                 prev_p = str(base_soap.get("p") or "").strip()
                 base_soap["p"] = f"{prev_p}\n[交班摘要] {handoff_note}".strip()

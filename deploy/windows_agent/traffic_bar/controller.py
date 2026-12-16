@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+import queue
 import time
 from typing import Any, Callable, Dict, Optional, Set, Tuple
 import uuid
@@ -51,6 +52,7 @@ class BarController:
         clock: Callable[[], float] = time.time,
         id_factory: Callable[[], str] = lambda: uuid.uuid4().hex,
         auto_recover: bool = True,
+        on_decision_alert: Optional[Callable[[Dict[str, Any]], None]] = None,
     ):
         self.sv_client = sv_client
         self.server_client = server_client
@@ -58,6 +60,7 @@ class BarController:
         self.open_confirm_window = open_confirm_window
         self.clock = clock
         self.id_factory = id_factory
+        self.on_decision_alert = on_decision_alert
 
         # 內部狀態
         self.current_cycle: Optional[Dict[str, Any]] = None
@@ -66,6 +69,12 @@ class BarController:
         self.sv_online: bool = True
         self.pending_action: Optional[str] = None
         self.last_toast: Optional[str] = None
+
+        # Phase 42 SSE 執行緒安全佇列與決策卡狀態
+        self._live_event_queue: queue.Queue[Tuple[str, Dict[str, Any]]] = queue.Queue(maxsize=128)
+        self.latest_decision_alert: Optional[Dict[str, Any]] = None
+        self.sse_connected: bool = False
+        self.alerted_bundle_keys: Set[Tuple[str, str]] = set()
 
         # 去重與排程補送
         self.notified_keys: Set[Tuple[str, Optional[str], Optional[int]]] = set()
@@ -426,3 +435,110 @@ class BarController:
                     self.last_toast = f"封存失敗：{reason}"
             except Exception:
                 pass
+
+    # ------------------------------------------------------------------
+    # Phase 42: 執行緒安全 SSE 事件佇列與單鍵 HIS 回寫
+    # ------------------------------------------------------------------
+
+    def enqueue_live_event(self, event_type: str, payload: Dict[str, Any]) -> bool:
+        """供背景 SSE 執行緒呼叫：僅將事件投入佇列，絕不修改 controller 狀態或呼叫 UI。"""
+        try:
+            self._live_event_queue.put_nowait((event_type, dict(payload or {})))
+            return True
+        except queue.Full:
+            return False
+
+    def drain_live_events(self, max_items: int = 32) -> int:
+        """由主執行緒 (_on_tick) 呼叫，依序排空並派送 SSE 事件。"""
+        processed = 0
+        while processed < max_items:
+            try:
+                event_type, payload = self._live_event_queue.get_nowait()
+            except queue.Empty:
+                break
+            self.handle_live_event(event_type, payload)
+            processed += 1
+        return processed
+
+    def handle_live_event(self, event_type: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """於主執行緒處理單筆 Phase 41 SSE 事件。"""
+        ev_machine = str(payload.get("machine_id") or "").strip()
+        if ev_machine and ev_machine != self.settings.machine_id:
+            return None
+
+        if event_type == "connected":
+            self.sse_connected = True
+            self.server_online = True
+            return None
+
+        if event_type == "soap_ready":
+            self.last_toast = "SOAP 草稿已就緒，決策分析中..."
+            return None
+
+        if event_type == "brain_ready":
+            self.latest_decision_alert = dict(payload)
+            audit_light = str(payload.get("audit_light") or "").upper()
+            cycle_id = str(payload.get("cycle_id") or "")
+
+            if audit_light == "GREEN":
+                self.last_toast = "SOAP＋交班已就緒"
+                return None
+
+            if audit_light in {"YELLOW", "RED"}:
+                self.last_toast = "照護計畫有提醒，請檢視決策卡"
+                dedup_key = (cycle_id, audit_light)
+                if cycle_id and dedup_key not in self.alerted_bundle_keys:
+                    self.alerted_bundle_keys.add(dedup_key)
+                    try:
+                        bundle = self.server_client.get_decision_bundle(cycle_id)
+                    except Exception as exc:
+                        logger.warning("get_decision_bundle failed for %s: %s", cycle_id, exc)
+                        return None
+                    if self.on_decision_alert is not None:
+                        self.on_decision_alert(bundle)
+                    return bundle
+                return None
+
+            self.last_toast = "SOAP 已就緒（決策分析降級）"
+            return None
+
+        if event_type == "his_writeback_queued":
+            self.last_toast = "已排入 HIS 病歷回寫佇列"
+            if self.current_cycle and (
+                not payload.get("cycle_id") or self.current_cycle.get("cycle_id") == payload.get("cycle_id")
+            ):
+                self.current_cycle["state"] = STATE_CONFIRMED
+            return None
+
+        return None
+
+    def submit_his_writeback(
+        self,
+        cycle_id: str,
+        *,
+        presented_content_hash: str,
+        reviewer_id: str,
+        soap: Optional[Dict[str, str]] = None,
+        include_handoff: bool = False,
+    ) -> Dict[str, Any]:
+        """醫師確認後單鍵回寫 HIS SOAP（客戶端 Fail-Closed 檢核）。"""
+        clean_reviewer = (reviewer_id or "").strip()
+        if not clean_reviewer or clean_reviewer == "system_reviewer":
+            raise ValueError("reviewer_id 不可為空或 system_reviewer")
+        clean_hash = (presented_content_hash or "").strip()
+        if not clean_hash:
+            raise ValueError("presented_content_hash 不可為空")
+
+        payload: Dict[str, Any] = {
+            "presented_content_hash": clean_hash,
+            "reviewer_id": clean_reviewer,
+            "include_handoff": bool(include_handoff),
+        }
+        if soap is not None:
+            payload["soap"] = dict(soap)
+
+        res = self.server_client.dispatch_encounter_action(cycle_id, "write_his_soap", payload)
+        if self.current_cycle and self.current_cycle.get("cycle_id") == cycle_id:
+            self.current_cycle["state"] = STATE_CONFIRMED
+        self.last_toast = "已排入 HIS 病歷回寫佇列"
+        return res
