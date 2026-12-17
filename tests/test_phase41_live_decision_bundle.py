@@ -376,3 +376,36 @@ def test_live_encounter_api_actions_and_guards(make_api_app, monkeypatch):
     )
     assert r_crm_ok.status_code == 200
     assert r_crm_ok.get_json()["result"]["dispatched"] is True
+
+
+def test_load_cycle_decision_bundle_reads_persisted_extras_json(tmp_path):
+    """回歸測試：load_cycle_decision_bundle 必須透過 read_cycle_extras 讀回 extras_json 中的 decision_bundle。"""
+    from elc_audit_engine.case_store import CaseStore
+
+    store = CaseStore(str(tmp_path / "cases_bundle_readback.sqlite3"))
+    cyc, _ = create_cycle(store, command_id="cmd-rb-1", machine_id="M-RB")
+    cid = cyc["cycle_id"]
+
+    def fake_runner(**kwargs):
+        return {
+            "rationality": {"overall_light": "GREEN", "rule_findings": []},
+            "handoff": {"handoff_id": "HO-RB-1", "future_plan": ["2週後回診"]},
+            "selfpay": {"catalog_recommendations": []},
+        }
+
+    run_cycle_decision_brain(
+        store,
+        cid,
+        soap={"s": "膝痛", "o": "輕度腫脹", "a": "退化性關節炎", "p": "2週後回診追蹤"},
+        icd10_codes=["M17.11"],
+        patient_key="PK-RB-01",
+        visit_date="2026-12-17",
+        engine_runner=fake_runner,
+    )
+
+    loaded = load_cycle_decision_bundle(store, cid)
+    assert loaded is not None
+    assert loaded["brain_status"] == "ready"
+    assert loaded["rationality"]["overall_light"] == "GREEN"
+    assert loaded["handoff"]["handoff_id"] == "HO-RB-1"
+

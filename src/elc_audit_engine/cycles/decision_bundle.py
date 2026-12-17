@@ -76,6 +76,30 @@ def extract_care_plan_from_plan(plan_text: str) -> List[str]:
     return items
 
 
+def read_cycle_extras(store, cycle_id: str) -> Dict[str, Any]:
+    """直接自 SQLite 讀取 recording_cycles.extras_json（因 get_cycle() 之 cycle_view 不含 extras_json）。"""
+    conn = store._connect()
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT extras_json FROM recording_cycles WHERE cycle_id = ?",
+            (cycle_id,),
+        )
+        row = cur.fetchone()
+        if row is None:
+            return {}
+        raw_extras = row["extras_json"] if isinstance(row, sqlite3.Row) else row[0]
+        if not raw_extras:
+            return {}
+        try:
+            parsed = json.loads(raw_extras)
+            return parsed if isinstance(parsed, dict) else {}
+        except (TypeError, ValueError):
+            return {}
+    finally:
+        conn.close()
+
+
 def merge_cycle_extras(store, cycle_id: str, patch: Dict[str, Any]) -> Dict[str, Any]:
     """以 BEGIN IMMEDIATE 交易原子 read-modify-write 更新 recording_cycles.extras_json。"""
     conn = store._connect()
@@ -245,14 +269,7 @@ def run_cycle_decision_brain(
     if not cycle:
         raise KeyError(f"recording_cycle not found: {cycle_id}")
 
-    extras: Dict[str, Any] = {}
-    if cycle.get("extras_json"):
-        try:
-            parsed = json.loads(cycle["extras_json"])
-            if isinstance(parsed, dict):
-                extras = parsed
-        except (TypeError, ValueError):
-            extras = {}
+    extras = read_cycle_extras(store, cycle_id)
 
     resolved_pk = (
         patient_key.strip()
@@ -350,14 +367,7 @@ def load_cycle_decision_bundle(store, cycle_id: str) -> Optional[Dict[str, Any]]
     if not cycle:
         return None
 
-    extras: Dict[str, Any] = {}
-    if cycle.get("extras_json"):
-        try:
-            parsed = json.loads(cycle["extras_json"])
-            if isinstance(parsed, dict):
-                extras = parsed
-        except (TypeError, ValueError):
-            extras = {}
+    extras = read_cycle_extras(store, cycle_id)
 
     draft_id = cycle.get("draft_id")
     draft = store.get_soap_draft(draft_id) if draft_id else None

@@ -25,6 +25,7 @@ from elc_audit_engine.cycles.decision_bundle import (
     _ensure_clinic_assist_on_path,
     load_cycle_decision_bundle,
     merge_cycle_extras,
+    read_cycle_extras,
     run_cycle_decision_brain,
 )
 from elc_audit_engine.cycles.store import _now_iso, get_cycle
@@ -564,12 +565,7 @@ def _handle_rerun_brain(store, cycle_id: str, cycle: Dict[str, Any], body: Dict[
 
     icd10_codes = body.get("icd10_codes")
     if not isinstance(icd10_codes, list):
-        extras = {}
-        if cycle.get("extras_json"):
-            try:
-                extras = json.loads(cycle["extras_json"]) or {}
-            except (TypeError, ValueError):
-                extras = {}
+        extras = read_cycle_extras(store, cycle_id)
         icd10_codes = ((extras.get("suggestions") or {}).get("icd10")) or []
 
     bundle = run_cycle_decision_brain(
