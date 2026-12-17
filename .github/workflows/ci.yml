@@ -16,6 +16,9 @@ jobs:
     steps:
       - name: 取得原始碼
         uses: actions/checkout@v4
+        with:
+          # test_workbench_static 會 git show 歷史 commit，淺複製（預設 depth 1）會找不到。
+          fetch-depth: 0
 
       - name: 安裝 uv
         uses: astral-sh/setup-uv@v5

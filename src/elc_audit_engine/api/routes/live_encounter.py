@@ -529,19 +529,22 @@ def _handle_selfpay_feedback(store, cycle_id: str, body: Dict[str, Any]):
         raise ApiError("selfpay_feedback 必須提供 item_key", status=400)
     source_ref_id = str(body.get("source_ref_id") or cycle_id).strip()
 
-    _ensure_clinic_assist_on_path()
-    try:
-        from src.clinic_assist.clinic_config import get_default_clinic_id
-        from src.clinic_assist.selfpay_analyzer import record_selfpay_clinical_feedback
-    except ImportError as exc:
-        raise ApiError("ClinicAssist 模組不可用", status=503) from exc
-
     conn = sqlite3.connect(str(store.db_path), timeout=3.0)
     conn.row_factory = sqlite3.Row
     try:
+        # 先驗證輸入（缺 patient_key 一律 400），再檢查 ClinicAssist 是否可用（503），
+        # 讓輸入錯誤不會因環境沒有 ClinicAssist 而被回成 503。
         patient_key = _resolve_patient_key(conn, store, cycle_id, body)
         if not patient_key:
             raise ApiError("selfpay_feedback 需要有效 patient_key", status=400)
+
+        _ensure_clinic_assist_on_path()
+        try:
+            from src.clinic_assist.clinic_config import get_default_clinic_id
+            from src.clinic_assist.selfpay_analyzer import record_selfpay_clinical_feedback
+        except ImportError as exc:
+            raise ApiError("ClinicAssist 模組不可用", status=503) from exc
+
         result = record_selfpay_clinical_feedback(
             conn=conn,
             item_key=item_key,
