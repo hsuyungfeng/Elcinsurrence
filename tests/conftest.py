@@ -165,6 +165,12 @@ _LLM_CALL_SITES = (
 
 
 @pytest.fixture(autouse=True)
+def _isolate_audit_redaction_key(tmp_path, monkeypatch):
+    """將審計脫敏金鑰檔隔離至 tmp_path，避免測試觸碰真實 ~/.config/elc-audit-engine/。"""
+    monkeypatch.setenv("ELC_AUDIT_REDACTION_KEY_FILE", str(tmp_path / "audit-redaction.key"))
+
+
+@pytest.fixture(autouse=True)
 def _offline_llm(request, monkeypatch):
     if request.node.get_closest_marker("live_llm"):
         yield

@@ -82,7 +82,10 @@ def register_security(app: Flask) -> None:
         # 的 remote_addr 都是 127.0.0.1，loopback 會被無條件信任。信任模式不支援
         # 反向代理，故一律拒絕帶轉發標頭的請求（fail closed）。
         if any(h in request.headers for h in ("X-Forwarded-For", "Forwarded", "X-Real-IP")):
-            current_app.logger.warning("拒絕帶轉發標頭的請求（信任模式不支援反向代理）：%s", request.path)
+            current_app.logger.warning(
+                "拒絕帶轉發標頭的請求（信任模式不支援反向代理）：%s",
+                audit_log.sanitize_audit_path(request.path),
+            )
             return jsonify({"status": "error", "message": UNTRUSTED_MESSAGE}), 403
 
         trusted = current_app.config["ELC_TRUSTED_SUBNETS"]
@@ -91,7 +94,7 @@ def register_security(app: Flask) -> None:
             current_app.logger.warning(
                 "拒絕非信任來源：%s %s from %s",
                 request.method,
-                request.path,
+                audit_log.sanitize_audit_path(request.path),
                 request.remote_addr,
             )
             return jsonify({"status": "error", "message": UNTRUSTED_MESSAGE}), 403
@@ -107,7 +110,7 @@ def register_security(app: Flask) -> None:
             current_app.logger.warning(
                 "拒絕跨站寫入：%s %s origin=%r from %s",
                 request.method,
-                request.path,
+                audit_log.sanitize_audit_path(request.path),
                 request.headers.get("Origin"),
                 request.remote_addr,
             )
@@ -118,7 +121,7 @@ def register_security(app: Flask) -> None:
             current_app.logger.warning(
                 "拒絕跨站讀取：%s %s sec_fetch_site=%r from %s",
                 request.method,
-                request.path,
+                audit_log.sanitize_audit_path(request.path),
                 request.headers.get("Sec-Fetch-Site"),
                 request.remote_addr,
             )

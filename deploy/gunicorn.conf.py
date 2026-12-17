@@ -37,6 +37,7 @@ loglevel = os.getenv("ELC_SERVER_LOGLEVEL", "info")
 # 將 worker 內 print()／未捕捉的 stdout/stderr 也寫入 error.log，避免崩潰訊息遺失。
 capture_output = True
 access_log_format = '%(t)s %(h)s "%(r)s" %(s)s %(L)ss'
+logger_class = "elc_audit_engine.gunicorn_logging.SanitizingGunicornLogger"
 
 # 程序名稱（ps／systemd 顯示用）。
 proc_name = "elc-audit-engine"
