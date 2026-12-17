@@ -1,4 +1,4 @@
-# Elcinsurrence 健保三軌自動化審核與申復工作台 (v5.1)
+# Elcinsurrence 健保三軌自動化審核、診間即時閉環與 Doctor Toolbox 工作台 (v5.2)
 
 `Elcinsurrence` 是一套專為健保門診申報總檔、抽樣預審與核減申復設計的自動化審核與申復輔助引擎（`elc-audit-engine`），提供完整的三軌處理架構（當月預審 ＋ 抽樣預審 ＋ 核減申復）、原生 HIS 系統無頭回填對接（`agent-desktop`）、以及健保 VPN 雲端藥歷 2.0 自動化預讀橋接（`webbrain`）。
 
@@ -126,6 +126,20 @@
 - **文件與測試交付**：
   - Windows 端落地與實體驗測指引：[`docs/plans/windows_client_vad_test_plan.md`](docs/plans/windows_client_vad_test_plan.md)（含 V-01~V-09 實體檢核表）。
   - 完整端到端整合測試套件：[`tests/test_windows_client_chunk_e2e.py`](tests/test_windows_client_chunk_e2e.py)（8 項測試通過，1 項 ASR 離線模型保護跳過，經 Herdr 獨立 Tester 簽核）。
+
+### 9. 臨床決策大腦 Tab 5、Track 4→5 無感看診閉環、夜間加密災備、Doctor Toolbox B1/B2 與雙層 PHI 日誌脫敏 (Phase 40–44)
+- **主工作台 Tab 5 臨床決策大腦（Phase 40）**：
+  - 將 `ClinicAssist` Phase 10 三大功能（處方／照護計畫合理性終檢、跨次交班本、臨床自費互補建議）原生整合進 `/` 主工作台 `#tabMode5`（[`static/js/clinical_brain.js`](static/js/clinical_brain.js)），移除舊 `/clinic-assist` 獨立頁與冗餘 Phase 1–9 路由，精簡為 7 支 Phase 10 端點。
+- **Track 4→5 自動觸發與統一 Decision Bundle / SSE / Action API（Phase 41）**：
+  - 錄音結案產出 SOAP 後於背景自動從 `P` 段抽取「日後照護計畫」觸發一次 Track 5，透過 `BEGIN IMMEDIATE` 原子更新 `recording_cycles.extras_json`（並由 `read_cycle_extras()` 直接讀取 SQLite），經由 Zero-PHI SSE（`GET /api/live/events`）、`GET /api/live/encounter/<cycle_id>/decision-bundle` 與 `POST /api/live/encounter/<cycle_id>/action` 同時支撐模式 A 與模式 B。
+  - 架構規格書：[`docs/architecture/ambient_clinical_loop_spec.md`](docs/architecture/ambient_clinical_loop_spec.md)；API 串接指南：[`apiconnect.md`](apiconnect.md)。
+- **夜間端對端加密雲端災備 ＋ Windows HIS 懸浮小程式串接 SSE（Phase 42）**：
+  - [`src/elc_audit_engine/encrypted_backup.py`](src/elc_audit_engine/encrypted_backup.py)：SQLite Online Backup 一致性快照、私有 `0o700` 暫存區、零外部依賴 Encrypt-then-MAC（OpenSSL AES-256-CBC PBKDF2-SHA256 600k ＋ Python HMAC-SHA256 先驗後解）、可插拔上傳（`local://` / `rclone://` / `cmd://`）、7 天地端滾動留存與 `keygen`/`backup`/`verify`/`restore` CLI，整合至 `deploy/backup.sh` 與 `deploy/elc-backup.timer`（同步修復 `backup_job.py` 私有 `0o700` `TemporaryDirectory` 暫存）。
+  - [`deploy/windows_agent/traffic_bar/live_sse_client.py`](deploy/windows_agent/traffic_bar/live_sse_client.py) 與 [`decision_overlay.py`](deploy/windows_agent/traffic_bar/decision_overlay.py)：純標準庫 SSE 訂閱（`read_timeout=35s`）、執行緒安全佇列（主執行緒 `_on_tick` 排空）、綠燈靜默／黃紅燈滑出決策卡、單鍵回寫 HIS 與 Tier 3 分段複製兜底。
+- **Doctor Toolbox 同源原生工作台 `/toolbox`（Phase 43）**：
+  - [`src/elc_audit_engine/toolbox_mode.py`](src/elc_audit_engine/toolbox_mode.py) 與 [`static/toolbox.html`](static/toolbox.html) / [`static/js/toolbox.js`](static/js/toolbox.js)：提供階段 B1（自費先行，Fail-Closed 拒健保封存）↔ 階段 B2（健保＋自費並行）一鍵演進、Zero-PHI 近期循環列表 `GET /api/live/encounters` 與嚴格 CSP 同源 SSE；同步透過 `_ensure_clinic_assist_on_path()` 擴充 PEP 420 `sys.modules["src"].__path__` 解決 `ClinicAssist` 匯入撞名。
+- **審計、警告與 Gunicorn 存取日誌雙層 PHI 脫敏（Phase 44）**：
+  - [`src/elc_audit_engine/audit_log.py`](src/elc_audit_engine/audit_log.py)、[`api/security.py`](src/elc_audit_engine/api/security.py) 與 [`gunicorn_logging.py`](src/elc_audit_engine/gunicorn_logging.py)：以 keyed HMAC-SHA256 12 碼（`redacted:<12hex>`，金鑰獨立存於 `~/.config/elc-audit-engine/audit-redaction.key` `0o600`）自動脫敏所有日誌中的台灣身分證／居留證號（零誤殺健保藥品代碼），並提供冪等原子清理 CLI `python -m elc_audit_engine.audit_log sanitize-file`。
 
 ---
 
@@ -660,6 +674,15 @@ PDF 輸出於 `data/output/*`（已 `.gitignore`，含 PHI 絕不進版控）。
 | `GET` | `/api/rules/status` | 查詢規則庫列數、佔位檢查與最新來源 CSV (Phase 36) | 院內信任 |
 | `POST` | `/api/rules/upload` | 上傳官方給付／藥品規則 CSV（單路由上限 65 MB，Phase 36） | 院內信任 |
 | `POST` | `/api/rules/sync` | 原子同步規則庫（預設 `upsert`；`replace: true` 須帶 `confirm: "REPLACE_RULES"`，Phase 36–37） | 院內信任 |
+| `GET` | `/toolbox` | Doctor Toolbox 同源原生工作台（B1 自費先行 ↔ B2 健保＋自費並行，Phase 43） | 院內信任 |
+| `GET` / `PUT` | `/api/toolbox/profile` | 查詢／切換 Doctor Toolbox 演進階段與功能旗標（Phase 43） | 院內信任 |
+| `GET` | `/api/live/events` | Zero-PHI SSE 即時事件串流（`soap_ready` / `brain_ready` / `his_writeback_queued` / `toolbox_committed`，Phase 41–43） | 院內信任 |
+| `GET` | `/api/live/encounters` | 近期看診循環 Zero-PHI 摘要列表（Phase 43） | 院內信任 |
+| `GET` | `/api/live/encounter/<cycle_id>/decision-bundle` | 取得單一看診循環統一 Encounter Decision Bundle（Phase 41） | 院內信任 |
+| `POST` | `/api/live/encounter/<cycle_id>/action` | 統一動作派發（`write_his_soap` / `commit_toolbox_record` / `audit_decision` / `handoff_*` / `selfpay_feedback` / `rerun_brain`，Phase 41–43） | 院內信任 |
+| `POST` / `GET` | `/api/clinic-assist/*` | Phase 10 臨床決策大腦 7 支端點（處方終檢、跨次交班本、自費互補建議，Phase 40） | 院內信任 |
+
+> 完整 API Payload 契約與串接範例請見 [`apiconnect.md`](apiconnect.md)。
 
 > **認證說明**：已移除 `X-API-Key`；所有端點皆以來源位址信任判定（詳見「認證」小節），審計日誌的 `caller_id` 為來源位址。
 
@@ -693,6 +716,8 @@ PDF 輸出於 `data/output/*`（已 `.gitignore`，含 PHI 絕不進版控）。
 ---
 
 ## 📂 專案架構文件參考
+- **API 串接與系統整合指南（Phase 40–44）**：[`apiconnect.md`](apiconnect.md)
+- **雙軌無感看診閉環架構規格書**：[`docs/architecture/ambient_clinical_loop_spec.md`](docs/architecture/ambient_clinical_loop_spec.md)
 - **診所主機維運速查卡（一頁式非工程師 SOP）**：[`docs/CLINIC_SERVER_OPS_QUICKCARD.md`](docs/CLINIC_SERVER_OPS_QUICKCARD.md)
 - **全景架構升級計畫**：[`plan-v5.md`](docs/plans/plan-v5.md)（深度整合 SoapVoice、Agent-Desktop 與 WebBrain）
 - **開發進度與里程碑**：[`progress.md`](progress.md)

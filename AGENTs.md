@@ -48,9 +48,11 @@ Whenever modifying or analyzing this codebase, you MUST adhere to the following 
    - `case_seq` (健保流水號) is only unique per fee-month/case-class and repeats across months.
    - **Never** use `case_seq` as a database primary key, storage key, or attachment key. Attachment directories, evidence packets, and lookups MUST use `case_id`.
 
-4. **Zero PHI Leakage in Logs & Audit Trails**
-   - Access logs (`data/audit/access.log`) must adhere strictly to 6 metadata fields: `ts`, `caller_id`, `method`, `path`, `status`.
-   - Never log patient names, ID numbers, birth dates, or SOAP text. Attempting to pass prohibited fields raises `AuditFieldError`.
+4. **Zero PHI Leakage in Logs & Audit Trails (Updated Phase 44)**
+   - Access logs (`data/audit/access.log`) must adhere strictly to 6 metadata fields: `ts`, `caller_id`, `method`, `path`, `status`, `detail`.
+   - Never log patient names, ID numbers, birth dates, or SOAP text. Attempting to pass prohibited fields in `detail` raises `AuditFieldError`.
+   - `audit_log.sanitize_audit_text()` / `sanitize_audit_path()` automatically redact Taiwan ROC/ARC IDs into keyed HMAC-SHA256 12-hex tags (`redacted:<12hex>`, key stored separately at `~/.config/elc-audit-engine/audit-redaction.key` `0o600` or `ELC_AUDIT_REDACTION_SECRET`) across `audit_log.record_access()` (`path` + `detail` strings), `api/security.py` warning logs, and Gunicorn `logs/access.log` (`SanitizingGunicornLogger`). Global regex targets `[A-Za-z][1289]\d{8}` so NHI drug codes (e.g. `AC45123100`) are never falsely redacted.
+   - `tests/conftest.py` globally isolates `ELC_AUDIT_REDACTION_KEY_FILE` to `tmp_path`; new tests touching cycles, backups, or `facility.json` MUST also isolate `DATA_DIR`, `cycles.store`, `FACILITY_CONFIG_PATH`, and `ELC_TOOLBOX_*`.
 
 5. **Security & Authentication (LAN trust, D-32-06 / D-32-27)**
    - `X-API-Key` authentication has been removed. Access is decided by source address: loopback or a trusted intranet subnet (`ELC_TRUSTED_SUBNETS`; auto-detected at runtime if unset). Other sources receive `403`.
@@ -66,6 +68,14 @@ Whenever modifying or analyzing this codebase, you MUST adhere to the following 
    - `sync_latest_rules` uses an exclusive `O_EXCL` `.lock` file and rejects active SQLite sidecars (`-wal`, `-shm`, `-journal`) with `409`; NEVER auto-delete `.lock` or sidecar files in code.
    - **Database git policy**: Public NHI rules DB `data/db/rules.sqlite3` (5,752 payment / 11,472 drug rows, **zero PHI**) is tracked in git for out-of-the-box deployment; `data/db/cases.sqlite3` (contains patient PHI) and `data/db/rules.sqlite3.bak.*` MUST remain strictly gitignored.
 
+7. **Ambient Clinical Loop, ClinicAssist Import, Backup & Static Guard Invariants (Phase 40–44)**
+   - **ClinicAssist `src` namespace collision**: Always call `cycles.decision_bundle._ensure_clinic_assist_on_path()` (appends `ClinicAssist/src` to PEP 420 `sys.modules["src"].__path__` without clearing `sys.modules["src"]`) before importing `src.clinic_assist.*` with keyword-only signatures.
+   - **Reading `recording_cycles.extras_json`**: `cycles.store.get_cycle()` returns `cycle_view()` which intentionally omits `extras_json`; always use `cycles.decision_bundle.read_cycle_extras(store, cycle_id)` (and atomic `merge_cycle_extras()` for writes).
+   - **Recording cycle confirmation**: Always route `write_his_soap` through `cycles/archive.py:confirm_cycle` (never `soap_review.approve_and_enqueue` directly, which returns 409) with non-empty, non-`system_reviewer` `reviewer_id` and matching `presented_content_hash`.
+   - **Static HTML guard**: `tests/test_workbench_static.py` scans `static/*.html` with `\bon[a-z]+="[^"]*"`; avoid `data-*` attribute names ending in `-only="..."` (use e.g. `data-stage-b2="true"`).
+   - **Backup staging & static scan**: Keep `backup_job.py` / `backup.sh` free of `test_backup_no_deletion_or_hardlinks` forbidden tokens; store temporary SQLite snapshots in local `0o700` `tempfile.TemporaryDirectory` (never shared `/tmp` or exFAT external drives).
+   - **Windows SSE thread safety**: Background `LiveSSEClient` thread must only call `controller.enqueue_live_event()`; Tkinter main thread `_on_tick` drains via `controller.drain_live_events()`.
+
 ---
 
 ## 3. Architecture & Codebase Map
@@ -79,7 +89,12 @@ Whenever modifying or analyzing this codebase, you MUST adhere to the following 
     - `attachments`: `/api/appeal/attachments/*`
     - `print`: `/api/deduction/print`, `/api/appeal/evidence-packet/print`
     - `rules`: `/api/rules/status`, `/api/rules/upload` (65 MB single-route override in `api/security.py`), `/api/rules/sync` (`upsert` default; `replace: true` requires `confirm == "REPLACE_RULES"` else `422`)
-    - `security`: Authentication, host whitelisting, and authorization hooks.
+    - `clinic_assist`: 7 Phase 10 clinical decision brain endpoints (`/api/clinic-assist/*`, integrated into `/` Tab 5 `#tabMode5` via `static/js/clinical_brain.js`)
+    - `live_encounter`: `/toolbox`, `/api/toolbox/profile`, `/api/live/events` (Zero-PHI SSE), `/api/live/encounters`, `/api/live/encounter/<cycle_id>/decision-bundle`, `/api/live/encounter/<cycle_id>/action` (see `apiconnect.md`)
+    - `security`: LAN trust, host validation, anti-proxy/CSRF checks, strict CSP, and PHI-redacted audit/warning logging.
+  - **`live_events.py` / `cycles/decision_bundle.py` / `toolbox_mode.py`**: Thread-safe Zero-PHI SSE Event Bus (`max_subscribers=4`), Track 4→5 automatic Decision Bundle runner (`read_cycle_extras` / `merge_cycle_extras`), and Doctor Toolbox B1→B2 feature-flag persistence (`config/facility.json`).
+  - **`encrypted_backup.py` / `gunicorn_logging.py`**: Nightly Encrypt-then-MAC cloud backup CLI (`keygen`/`backup`/`verify`/`restore`) and Gunicorn `SanitizingGunicornLogger` (`atoms()` redaction).
+  - **`deploy/windows_agent/traffic_bar/`**: `live_sse_client.py` (`read_timeout=35s`) + `decision_overlay.py` (pure-logic ViewModel + Tier 3 clipboard fallback + lazy Tkinter overlay).
   - **`case_store/`**: SQLite-backed case repository with ACID transitions and collision detection (supports `kind='monthly'|'sampling'|'appeal'`).
   - **`attachment_store.py`**: SQLite-indexed attachment manager keyed by `case_id`.
   - **`evidence_vault.py`**: Local evidence vault keyed by `{id_card}-{fee_ym}` storing audio (`.opus`, `.flac`, `.wav`), images, and reports with regex boundary validation.
@@ -185,37 +200,26 @@ The production server is a **systemd user service** (not a manual terminal proce
 6. Back up `data/` and `logs/`; `data/` contains patient-related data.
 
 **Known open items**
-- Full suite passes: **1,766 passed, 3 skipped, 1 deselected, 0 failed** (2026-11-23, Phase 38). No known pre-existing failures.
-- `deploy/install.sh` includes `elc-llama-server.service` plus `--check-asr-models` / `--check-llama-cache` health checks; clean Ubuntu Server VM end-to-end verification and Windows 12-item manual verification remain pending.
-- `logs/healthcheck.log` may show one `failed (1/3)` line at service start (startup race); harmless below the threshold.
-- Deployment files and public NHI rules DB (`data/db/rules.sqlite3`, zero PHI) are committed; `config/facility.json`, `data/db/cases.sqlite3` (PHI), `E4Btest.md`, and `Wavesample/` stay local-only (gitignored).
+- Full suite passes: **1,963 passed, 3 skipped, 1 deselected, 0 failed** (2026-12-17, Phase 44 + live E2E P0 fix `37a7ec8`). No known pre-existing failures.
+- Production local LLM service is `llama-serverqwen4.service` (`Qwen4-35B-A3B-UD-Q4_K_XL` + `mmproj-F16.gguf`, Port `8080`, dual RTX 2080 Ti).
+- API integration contract is documented in `apiconnect.md` and `docs/architecture/ambient_clinical_loop_spec.md`.
+- Deployment files and public NHI rules DB (`data/db/rules.sqlite3`, zero PHI) are committed; `config/facility.json`, `data/db/cases.sqlite3` (PHI), `data/cycles/`, `data/vault/`, and `compare_medgemma2.md` stay local-only.
 
 ---
 
-## 7. Next To Do & Prioritized Backlog (Post-Phase 38, 2026-11-24)
+## 7. Next To Do & Prioritized Backlog (Post-Phase 44, 2026-12-17)
 
-Read `.planning/.continue-here.md` and `.planning/STATE.md` before starting any new phase. Current open work, ordered by clinic rollout priority:
+Read `.planning/HANDOFF.json` and `.planning/phases/43-doctor-toolbox-b1-b2/.continue-here.md` before starting any new phase. Phases 40–44 (Tab 5 Clinical Brain, Track 4→5 Decision Bundle/SSE, Nightly Encrypted Cloud Backup + Windows SSE Overlay, Doctor Toolbox `/toolbox` B1→B2, Audit/Gunicorn Dual-Layer PHI Redaction) are complete and pushed to `origin/main`. Current open work, ordered by clinic rollout priority:
 
 ### P0 — On-Site / Real-Environment Rollout Verification (Highest Value)
-1. **Windows Workstation 12-Item Manual Verification (Phase 31–38 carryover)**:
-   - Execute `deploy/release-20261116/31-WINDOWS-MANUAL-VERIFY.md` item-by-item on a real Windows clinic PC against HIS (Vision / Yaosheng / Minger / Chihshi).
-2. **Windows Client Packaging Build**:
-   - Build `deploy/windows_agent/ElcAgent.spec` (with ASR excludes from Phase 34) and `soapvoice_client.spec` (D-32-26) on Windows, verify SHA-256 and zero-PHI handoff checklist (§5b).
+1. **Enable Nightly Encrypted Cloud Backup on Clinic Host**:
+   - Clean up 1.2 GB dev training fixtures under `data/` (`DoctorToolbox_SOAP_training_20261112*`, `sampleimage/`), generate clinic `0600` key via `encrypted_backup keygen`, configure `ELC_BACKUP_KEY_FILE` + `ELC_CLOUD_BACKUP_TARGET` in `~/.config/elc-audit-engine/env`, and install/enable `elc-backup.timer`.
+2. **Windows Workstation 12-Item Manual Verification & Packaging (`ElcAgent.exe`)**:
+   - Build `deploy/windows_agent/ElcAgent.spec` (includes Phase 42 `live_sse_client` & `decision_overlay`) and execute `deploy/release-20261116/31-WINDOWS-MANUAL-VERIFY.md` on a real Windows clinic PC against HIS (Vision / Yaosheng / Minger / Chihshi).
 3. **Clean Ubuntu Server VM One-Click Install Verification**:
-   - Run `deploy/install.sh` end-to-end on a fresh Ubuntu Server VM, verify `elc-audit-engine.service`, `elc-llama-server.service`, `--check-asr-models`, `--check-llama-cache`, and enable `ufw` LAN-only firewall rules before clinic LAN exposure.
+   - Run `deploy/install.sh` end-to-end on a fresh Ubuntu Server VM and enable `ufw` LAN-only firewall rules before clinic LAN exposure.
 
-### P1 — Local Engineering Hardening (Can Be Done Anytime on Dev Host)
-4. **Rules Backup Pinning & Sync Throttling (`sync_latest_rules.py`)**:
-   - Flagged during Phase 37 Tester audit: rapid repeated `POST /api/rules/sync` calls can rotate out an important baseline under `max_backups=5`. Add a protected pinned-backup directory (exempt from rotation) and/or short cooldown throttling, plus record sync `mode` (`upsert`/`replace`) in PHI-free `access.log` `detail`.
-5. **Unify Stage 1 & Stage 2/3 Rule-Block HTML Renderer Helper**:
-   - Flagged during Phase 38 Checker audit: `monthly_report_html.py` and `services/report_renderer.py` currently duplicate identical `_rule_fulltext_html` logic; extract a single shared helper in `services/report_assets.py` (or `services/rule_html.py`) to prevent future drift.
-6. **Clinic HIS Shared-Folder / Read-Only DB Connector (Non-Docker)**:
-   - Host has 20 GiB RAM (~4.9 GiB free with Gemma 4 E4B 128K loaded) and no Docker (do NOT deploy Appwrite). When clinic HIS DB schema/share details are confirmed, implement a lightweight read-only Linux `cifs ro` mount or direct Python read-only DB connector (`pyodbc`/`pymssql`/`psycopg`/`mdbtools`).
-7. **Legacy Binary `.doc` Official Rules Extraction (Optional)**:
-   - Phase 38 covers `完整給付規定1140221.odt` + all 21 `.docx` + `261119` `備註` (8,302 mapped codes). If deeper coverage of the 11 legacy Word 97 `.doc` files under `officialdocument/審查注意事項/` (e.g., `2-2-1檢查`, `2-2-3注射`, `3第三部牙醫`, `5居家照護`) is needed, convert once via LibreOffice `soffice --headless --convert-to docx` and feed into `build_fulltext_mapping.py`.
-8. **Rules DB Git Size Hygiene (Optional)**:
-   - `data/db/rules.sqlite3` is currently ~54.5 MB (GitHub recommends ≤50 MB; hard limit 100 MB). Consider Git LFS or generating it on fresh hosts via `sync_latest_rules` (1.27 s cold build from tracked CSVs + `officialdocument/`).
-
-### P2 — Externally Blocked
-9. **Phase 10 — NHI VPN / `NHI_EIIAPI` Real Machine Integration**:
-   - Blocked on external clinic NHI VPN access, SAM card reader, and `doctor-toolbox` integration permissions.
+### P1 — Cross-Repo & Local Engineering Hardening
+4. **Phase 45 — Doctor Toolbox × `CRMschdule` Live Follow-Up Integration**:
+   - Wire `/toolbox` `handoff_crm_preschedule` outbox directly to `CRMschdule` via de-identified `crm_chart_no` API for automated post-visit follow-up scheduling.
+5. **Rules Backup Pinning & Sync Throttling (`sync_latest_rules.py`)** & **Unified Rule-Block HTML Renderer Helper**.
