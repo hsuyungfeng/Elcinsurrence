@@ -314,6 +314,41 @@ def run_cycle_decision_brain(
             bundle["rationality"] = res.get("rationality")
             bundle["handoff"] = res.get("handoff")
             bundle["selfpay"] = res.get("selfpay")
+            try:
+                from elc_audit_engine.patient_archives import (
+                    get_default_archive_store,
+                    push_archive_async,
+                )
+
+                archive_store = get_default_archive_store()
+                saved = archive_store.save_version(
+                    patient_key=resolved_pk,
+                    visit_date=resolved_date,
+                    clinic_id=clinic_id,
+                    cycle_id=cycle_id,
+                    doctor_id=extras.get("doctor_id") or actor,
+                    source="auto_brain",
+                    soap=soap or {},
+                    icd10_codes=codes,
+                    extracted_care_plan=care_plan,
+                    rationality=bundle["rationality"],
+                    handoff=bundle["handoff"],
+                    selfpay=bundle["selfpay"],
+                )
+                bundle["archive"] = {
+                    "archive_id": saved["archive_id"],
+                    "version": saved["version"],
+                    "version_count": saved["version_count"],
+                    "consolidation_state": saved["consolidation_state"],
+                    "sha256": saved["sha256"],
+                }
+                push_archive_async(saved["daily_record"], base_dir=archive_store.base_dir)
+            except Exception as archive_exc:
+                logger.warning(
+                    "Auto patient archive failed for cycle_id=%s err=%s",
+                    cycle_id,
+                    type(archive_exc).__name__,
+                )
         except ImportError:
             logger.warning(
                 "ClinicAssist unavailable for cycle_id=%s", cycle_id
@@ -354,6 +389,9 @@ def run_cycle_decision_brain(
             "audit_light": _extract_audit_light(bundle.get("rationality")),
             "handoff_ready": bundle.get("handoff") is not None,
             "selfpay_count": _extract_selfpay_count(bundle.get("selfpay")),
+            "archive_version": (bundle.get("archive") or {}).get("version"),
+            "archive_state": (bundle.get("archive") or {}).get("consolidation_state"),
+            "visit_date": resolved_date,
         },
         machine_id=cycle.get("machine_id"),
     )

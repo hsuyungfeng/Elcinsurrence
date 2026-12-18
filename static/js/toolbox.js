@@ -308,10 +308,21 @@
       if (sseEl) sseEl.textContent = "SSE 已連線";
     };
 
-    var refreshEvents = ["soap_ready", "brain_ready", "toolbox_committed", "his_writeback_queued"];
+    var refreshEvents = ["cycle_recording", "soap_ready", "brain_ready", "toolbox_committed", "his_writeback_queued"];
     refreshEvents.forEach(function (evName) {
-      es.addEventListener(evName, function () {
-        loadEncounters().catch(function () {});
+      es.addEventListener(evName, function (ev) {
+        var payload = {};
+        try {
+          payload = JSON.parse((ev && ev.data) || "{}");
+        } catch (_) {}
+        loadEncounters()
+          .then(function () {
+            if (evName === "brain_ready" && payload.cycle_id) {
+              return selectEncounter(payload.cycle_id);
+            }
+            return null;
+          })
+          .catch(function () {});
       });
     });
 

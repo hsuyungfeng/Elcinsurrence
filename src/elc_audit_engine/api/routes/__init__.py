@@ -13,6 +13,7 @@ from .his_integration import bp as his_bp
 from .live_encounter import bp as live_encounter_bp
 from .misc import bp as misc_bp
 from .monthly import bp as monthly_bp
+from .patient_archives import bp as patient_archives_bp
 from .printing import bp as printing_bp
 from .rules import bp as rules_bp
 from .sampling import bp as sampling_bp
@@ -46,4 +47,5 @@ ALL_BLUEPRINTS = (
     status_bp,
     setup_bp,
     live_encounter_bp,
+    patient_archives_bp,
 )

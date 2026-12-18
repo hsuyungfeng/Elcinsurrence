@@ -40,6 +40,8 @@ data/attachments/
 logs/
 # 存取審計日誌（含存取行為紀錄，不入版控；內容設計上不含 PHI，但仍屬機敏）
 data/audit/
+# 病患臨床分析歸檔（JSON + MD 雙檔，僅存本機與夜間加密備份，絕不進版控）
+data/patient_archives/
 
 # gsd 工作階段暫存（HANDOFF 會由工具重建，勿再進版控）
 .planning/HANDOFF.json

@@ -97,6 +97,40 @@ def create_new_cycle():
         }), 409
 
     status_code = 201 if created else 200
+
+    # SoapVoice 自動帶入病患假名識別碼時，同步寫入 extras_json 供後續全自動分析與歸檔使用
+    raw_pk = str(data.get("patient_key") or "").strip()
+    raw_crm = str(data.get("crm_chart_no") or "").strip()
+    if raw_pk or raw_crm:
+        try:
+            from elc_audit_engine.cycles.decision_bundle import merge_cycle_extras
+
+            patch = {}
+            if raw_pk:
+                patch["patient_key"] = raw_pk
+            if raw_crm:
+                patch["crm_chart_no"] = raw_crm
+            merge_cycle_extras(store, cycle["cycle_id"], patch)
+        except Exception as exc:
+            current_app.logger.warning("寫入循環病患識別碼失敗：%s", exc)
+
+    if created:
+        try:
+            from elc_audit_engine.live_events import get_live_event_bus
+
+            get_live_event_bus().publish(
+                "cycle_recording",
+                {
+                    "cycle_id": cycle["cycle_id"],
+                    "machine_id": machine_id,
+                    "room_id": room_id,
+                    "state": cycle.get("state"),
+                },
+                machine_id=machine_id,
+            )
+        except Exception as exc:
+            current_app.logger.warning("推播 cycle_recording SSE 失敗：%s", exc)
+
     try:
         audit_log.record_access(
             caller_id=caller_id(),

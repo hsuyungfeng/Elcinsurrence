@@ -1,0 +1,11 @@
+[Unit]
+Description=ELC Audit Engine nightly patient archive consolidation (local LLM + rule fallback)
+After=network.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/elc-audit-engine/env
+WorkingDirectory=@ROOT@
+ExecStart=@ROOT@/.venv/bin/python -m elc_audit_engine.patient_archives.consolidator
+Nice=10
+IOSchedulingClass=idle

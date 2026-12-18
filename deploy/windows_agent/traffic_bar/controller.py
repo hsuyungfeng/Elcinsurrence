@@ -53,6 +53,7 @@ class BarController:
         id_factory: Callable[[], str] = lambda: uuid.uuid4().hex,
         auto_recover: bool = True,
         on_decision_alert: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_decision_close: Optional[Callable[[], None]] = None,
     ):
         self.sv_client = sv_client
         self.server_client = server_client
@@ -61,6 +62,8 @@ class BarController:
         self.clock = clock
         self.id_factory = id_factory
         self.on_decision_alert = on_decision_alert
+        self.on_decision_close = on_decision_close
+        self.active_overlay_cycle_id: Optional[str] = None
 
         # 內部狀態
         self.current_cycle: Optional[Dict[str, Any]] = None
@@ -156,6 +159,7 @@ class BarController:
             return False
 
         self.pending_action = "starting"
+        self._close_active_decision_overlay()
         cmd_id = self.id_factory()
 
         try:
@@ -460,6 +464,15 @@ class BarController:
             processed += 1
         return processed
 
+    def _close_active_decision_overlay(self) -> None:
+        """換病人或新循環啟動時，自動關閉前一位病患的懸浮分析預覽視窗。"""
+        self.active_overlay_cycle_id = None
+        if self.on_decision_close is not None:
+            try:
+                self.on_decision_close()
+            except Exception as exc:
+                logger.debug("on_decision_close failed: %s", exc)
+
     def handle_live_event(self, event_type: str, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """於主執行緒處理單筆 Phase 41 SSE 事件。"""
         ev_machine = str(payload.get("machine_id") or "").strip()
@@ -471,6 +484,10 @@ class BarController:
             self.server_online = True
             return None
 
+        if event_type in {"cycle_recording", "patient_changed"}:
+            self._close_active_decision_overlay()
+            return None
+
         if event_type == "soap_ready":
             self.last_toast = "SOAP 草稿已就緒，決策分析中..."
             return None
@@ -479,14 +496,20 @@ class BarController:
             self.latest_decision_alert = dict(payload)
             audit_light = str(payload.get("audit_light") or "").upper()
             cycle_id = str(payload.get("cycle_id") or "")
+            archive_version = payload.get("archive_version")
+            should_popup = audit_light in {"YELLOW", "RED"} or bool(archive_version)
 
-            if audit_light == "GREEN":
+            if audit_light == "GREEN" and not should_popup:
                 self.last_toast = "SOAP＋交班已就緒"
                 return None
 
-            if audit_light in {"YELLOW", "RED"}:
-                self.last_toast = "照護計畫有提醒，請檢視決策卡"
-                dedup_key = (cycle_id, audit_light)
+            if should_popup:
+                self.last_toast = (
+                    "照護計畫有提醒，請檢視決策卡"
+                    if audit_light in {"YELLOW", "RED"}
+                    else "臨床分析已歸檔，已顯示預覽視窗"
+                )
+                dedup_key = (cycle_id, f"{audit_light}:v{archive_version or 0}")
                 if cycle_id and dedup_key not in self.alerted_bundle_keys:
                     self.alerted_bundle_keys.add(dedup_key)
                     try:
@@ -494,6 +517,8 @@ class BarController:
                     except Exception as exc:
                         logger.warning("get_decision_bundle failed for %s: %s", cycle_id, exc)
                         return None
+                    self._close_active_decision_overlay()
+                    self.active_overlay_cycle_id = cycle_id
                     if self.on_decision_alert is not None:
                         self.on_decision_alert(bundle)
                     return bundle

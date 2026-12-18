@@ -427,15 +427,24 @@ def run_cycle_auto_pipeline(
     try:
         from elc_audit_engine.cycles.decision_bundle import (
             is_auto_brain_enabled,
+            read_cycle_extras,
             run_cycle_decision_brain,
         )
 
         if is_auto_brain_enabled():
+            cycle_extras = read_cycle_extras(store, cycle_id)
+            auto_pk = (
+                str(cycle_extras.get("patient_key") or "").strip()
+                or str(cycle_extras.get("crm_chart_no") or "").strip()
+                or str(draft_payload.get("patient_key") or "").strip()
+                or None
+            )
             run_cycle_decision_brain(
                 store,
                 cycle_id,
                 soap=draft_payload["soap"],
                 icd10_codes=icd10_codes[:200],
+                patient_key=auto_pk,
                 actor=actor,
             )
     except Exception as exc:

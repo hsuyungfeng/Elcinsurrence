@@ -626,6 +626,17 @@ def _launch_traffic_bar(
         except Exception as exc:
             logger.error("開啟 SOAP 確認視窗失敗（循環 %s）：%s", cycle_id, exc)
 
+    active_overlay_win: list[Any] = [None]
+
+    def _close_decision_overlay() -> None:
+        win = active_overlay_win[0]
+        active_overlay_win[0] = None
+        if win is not None:
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
     def _on_decision_alert(bundle: dict[str, Any]) -> None:
         from deploy.windows_agent.traffic_bar.decision_overlay import show_decision_overlay
 
@@ -643,8 +654,9 @@ def _launch_traffic_bar(
                 include_handoff=include_handoff,
             )
 
+        _close_decision_overlay()
         try:
-            show_decision_overlay(bundle, on_write_his=_on_write_his)
+            active_overlay_win[0] = show_decision_overlay(bundle, on_write_his=_on_write_his)
         except Exception as exc:
             logger.error("顯示決策卡失敗：%s", exc)
 
@@ -654,6 +666,7 @@ def _launch_traffic_bar(
         settings=settings,
         open_confirm_window=_open_confirm_window,
         on_decision_alert=_on_decision_alert,
+        on_decision_close=_close_decision_overlay,
     )
 
     sse_client = None

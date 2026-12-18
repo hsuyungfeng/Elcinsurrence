@@ -31,6 +31,9 @@ ALLOWED_SSE_FIELDS = frozenset(
         "writeback_status",
         "toolbox_stage",
         "record_scope",
+        "archive_version",
+        "archive_state",
+        "visit_date",
     }
 )
 
