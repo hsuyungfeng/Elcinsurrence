@@ -1,6 +1,6 @@
 # Elcinsurrence API 串接與系統整合指南 (`apiconnect.md`)
 
-> **版本**：v5.2（Phase 40–44，2026-12-17）
+> **版本**：v5.3（Phase 40–45，2026-12-18）
 > **適用對象**：Windows HIS 懸浮小程式（`ElcAgent` / `SoapVoice`）、Doctor Toolbox（`/toolbox` 及階段 B1→B2 整合）、院內整合端點開發者
 > **預設位址**：`http://127.0.0.1:5000`（院內區域網路部署為 `http://<clinic-server-lan-ip>:5000`）
 > **架構總覽**：[`docs/architecture/ambient_clinical_loop_spec.md`](docs/architecture/ambient_clinical_loop_spec.md)
@@ -40,8 +40,8 @@
   - 每 15 秒送 `: keepalive`，單次連線最長 240 秒送 `event: reconnect`（`retry: 3000`）通知優雅重連。
   - **客戶端 read timeout 必須 ≥ 35 秒**（大於 2 倍 keepalive 週期），瀏覽器端請於 `beforeunload` 主動呼叫 `eventSource.close()`。
 - **事件類型與 Zero-PHI 白名單欄位**（嚴禁出現病患姓名、身分證字號、SOAP 內文）：
-  - `connected`、`soap_ready`、`brain_ready`、`his_writeback_queued`、`toolbox_committed`、`reconnect`
-  - 允許欄位：`event_type`, `ts`, `cycle_id`, `draft_id`, `machine_id`, `room_id`, `state`, `brain_status`, `audit_light`, `handoff_ready`, `selfpay_count`, `job_id`, `writeback_status`, `toolbox_stage`, `record_scope`。
+  - `connected`、`cycle_recording`、`patient_changed`、`soap_ready`、`brain_ready`、`his_writeback_queued`、`toolbox_committed`、`reconnect`
+  - 允許欄位：`event_type`, `ts`, `cycle_id`, `draft_id`, `machine_id`, `room_id`, `state`, `brain_status`, `audit_light`, `handoff_ready`, `selfpay_count`, `job_id`, `writeback_status`, `toolbox_stage`, `record_scope`, `archive_version`, `archive_state`, `visit_date`。
 
 ### 2.2 近期看診循環輕量列表（Zero-PHI）
 - **端點**：`GET /api/live/encounters?limit=20`（`limit` 夾緊 `1..50`）
@@ -108,11 +108,32 @@
 
 ---
 
+## 3.5 病患臨床分析自動歸檔與 Doctor Toolbox 雲端推送 API（Phase 45）
+
+當 `SoapVoice`（`POST /api/cycles` 可選帶 `patient_key` / `crm_chart_no`，`cycles/pipeline.py` 自動解析）完成錄音與 Track 5 三項分析後，系統自動於 Local Server 落地 `JSON + MD` 雙檔（保留 `v1, v2...` 原始版本並即時合併為每人每日最多 1 份正式檔），並於夜間 `01:30`（`deploy/elc-archive-consolidate.timer`）以本地小模型進行全日全人歸納（失敗自動降級純規則）。
+
+| Method | Endpoint | 用途 |
+| :--- | :--- | :--- |
+| `POST` | `/api/patient-archives/save` | 寫入單次版本（`v1, v2...`）JSON+MD 並更新當日正式檔，同時觸發背景 Doctor Toolbox 雲端推送 |
+| `GET` | `/api/patient-archives/<patient_key>` | 查詢病患跨次歸檔時間軸（`index.json`） |
+| `GET` | `/api/patient-archives/<patient_key>/<visit_date>?format=json\|md` | 讀取病患當日唯一正式歸檔（預設 `json`，可切換 `md`） |
+| `GET` | `/api/patient-archives/<patient_key>/<visit_date>/versions` | 查詢病患當日所有原始版本（跨醫師／重跑追溯） |
+| `GET` | `/api/patient-archives/stats` | 跨病患／跨區間統計（燈號分布、覆寫數、自費建議與採納數，支援 `date_from` / `date_to` / `patient_key`） |
+| `POST` | `/api/patient-archives/consolidate` | 手動或排程觸發指定日期多版本整併（`{"visit_date":"YYYY-MM-DD","use_llm":true}`） |
+| `POST` | `/api/patient-archives/push-toolbox` | 補送本機 `_toolbox_outbox.jsonl` 暫存佇列至 Doctor Toolbox 雲端／API |
+
+- **Doctor Toolbox 雲端自動推送設定**（`~/.config/elc-audit-engine/env`）：
+  - `ELC_DOCTOR_TOOLBOX_ARCHIVE_URL`：目標接收端點（設定後自動非同步 POST 結構化 JSON，未設定時僅存地端並開放上述 GET API 拉取）。
+  - `ELC_DOCTOR_TOOLBOX_API_KEY`：選填 Bearer Token；`ELC_DOCTOR_TOOLBOX_PUSH_TIMEOUT_SEC`（預設 `10`）。
+  - 雲端離線或逾時時自動寫入 `data/patient_archives/_toolbox_outbox.jsonl` 去重暫存，夜間整併或呼叫 `/push-toolbox` 時自動補送。
+
+---
+
 ## 4. Windows HIS 懸浮小程式與夜間加密災備對接（Phase 42）
 
 ### 4.1 Windows 端（`deploy/windows_agent/`）
 - **SSE 客戶端**：[`traffic_bar/live_sse_client.py`](deploy/windows_agent/traffic_bar/live_sse_client.py) 訂閱 `/api/live/events?machine_id=<id>&mode=his_overlay`（`read_timeout=35.0s`、503 `Retry-After`、斷線指數退避 3s→60s）。
-- **Tkinter 執行緒安全**：SSE 背景執行緒僅呼叫 `controller.enqueue_live_event()`，由 Tkinter 主執行緒 `_on_tick` 呼叫 `controller.drain_live_events()` 派發；`GREEN` 靜默更新提示、`YELLOW`/`RED` 滑出 [`decision_overlay.py`](deploy/windows_agent/traffic_bar/decision_overlay.py) 決策卡（附 Tier 3 分段複製兜底）。
+- **Tkinter 執行緒安全與被動自動彈窗／關閉（Phase 42 / 45）**：SSE 背景執行緒僅呼叫 `controller.enqueue_live_event()`，由 Tkinter 主執行緒 `_on_tick` 呼叫 `controller.drain_live_events()` 派發；Local Server 完成分析並歸檔（`brain_ready` 帶 `archive_version`）後自動彈出 [`decision_overlay.py`](deploy/windows_agent/traffic_bar/decision_overlay.py) 純預覽視窗讓醫師檢視（所有寫入皆留在 Local Server），換病人（`cycle_recording` / `patient_changed` / 按紅燈開新循環）時自動關閉前一位病患視窗。
 - **一鍵回寫 HIS**：呼叫 `controller.submit_his_writeback(...)` → `POST /api/live/encounter/<cycle_id>/action` (`action="write_his_soap"`) → 寫入 `BridgeQueue` (`HIS_PUSH`) 由背景 `WindowsAgent` 執行 UIA 3-Tier 回寫。
 
 ### 4.2 夜間端對端加密雲端備份 CLI（`src/elc_audit_engine/encrypted_backup.py`）

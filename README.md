@@ -127,7 +127,7 @@
   - Windows 端落地與實體驗測指引：[`docs/plans/windows_client_vad_test_plan.md`](docs/plans/windows_client_vad_test_plan.md)（含 V-01~V-09 實體檢核表）。
   - 完整端到端整合測試套件：[`tests/test_windows_client_chunk_e2e.py`](tests/test_windows_client_chunk_e2e.py)（8 項測試通過，1 項 ASR 離線模型保護跳過，經 Herdr 獨立 Tester 簽核）。
 
-### 9. 臨床決策大腦 Tab 5、Track 4→5 無感看診閉環、夜間加密災備、Doctor Toolbox B1/B2 與雙層 PHI 日誌脫敏 (Phase 40–44)
+### 9. 臨床決策大腦 Tab 5、Track 4→5 無感看診閉環、夜間加密災備、Doctor Toolbox B1/B2、雙層 PHI 日誌脫敏與病患自動歸檔 (Phase 40–45)
 - **主工作台 Tab 5 臨床決策大腦（Phase 40）**：
   - 將 `ClinicAssist` Phase 10 三大功能（處方／照護計畫合理性終檢、跨次交班本、臨床自費互補建議）原生整合進 `/` 主工作台 `#tabMode5`（[`static/js/clinical_brain.js`](static/js/clinical_brain.js)），移除舊 `/clinic-assist` 獨立頁與冗餘 Phase 1–9 路由，精簡為 7 支 Phase 10 端點。
 - **Track 4→5 自動觸發與統一 Decision Bundle / SSE / Action API（Phase 41）**：
@@ -140,6 +140,10 @@
   - [`src/elc_audit_engine/toolbox_mode.py`](src/elc_audit_engine/toolbox_mode.py) 與 [`static/toolbox.html`](static/toolbox.html) / [`static/js/toolbox.js`](static/js/toolbox.js)：提供階段 B1（自費先行，Fail-Closed 拒健保封存）↔ 階段 B2（健保＋自費並行）一鍵演進、Zero-PHI 近期循環列表 `GET /api/live/encounters` 與嚴格 CSP 同源 SSE；同步透過 `_ensure_clinic_assist_on_path()` 擴充 PEP 420 `sys.modules["src"].__path__` 解決 `ClinicAssist` 匯入撞名。
 - **審計、警告與 Gunicorn 存取日誌雙層 PHI 脫敏（Phase 44）**：
   - [`src/elc_audit_engine/audit_log.py`](src/elc_audit_engine/audit_log.py)、[`api/security.py`](src/elc_audit_engine/api/security.py) 與 [`gunicorn_logging.py`](src/elc_audit_engine/gunicorn_logging.py)：以 keyed HMAC-SHA256 12 碼（`redacted:<12hex>`，金鑰獨立存於 `~/.config/elc-audit-engine/audit-redaction.key` `0o600`）自動脫敏所有日誌中的台灣身分證／居留證號（零誤殺健保藥品代碼），並提供冪等原子清理 CLI `python -m elc_audit_engine.audit_log sanitize-file`。
+- **病患臨床分析自動歸檔、夜間全人整併與全自動零點擊看診閉環（Phase 45）**：
+  - [`src/elc_audit_engine/patient_archives/`](src/elc_audit_engine/patient_archives/)：三項分析完成自動產出 **JSON 主檔＋Markdown 同步渲染檔**（涵蓋「目前處置建議」、「簡潔後續治療計畫交班本」、「自費與健保互補建議」），保留 `versions/<YYYY-MM-DD>/v{N}` 原始版本並維持每人每日最多 1 份正式檔（`data/patient_archives/<patient_key>/YYYY-MM-DD.{json,md}`＋`index.json`，已納入 `.gitignore`）。
+  - **夜間本地 LLM 整併**：`deploy/elc-archive-consolidate.timer`（每日 01:30，於 02:30 加密備份前執行）將同日跨醫師／多版本整併為全日全人定稿（呼叫本機小模型歸納，離線自動降級純規則）。
+  - **全自動零點擊介面與雲端推送**：Tab 5（[`static/js/clinical_brain.js`](static/js/clinical_brain.js)）改為全自動唯讀即時看板（移除手動按鈕、不顯示 raw `.md`）；Windows 懸浮視窗分析完成自動跳出預覽、換病人自動關閉；SoapVoice（`POST /api/cycles`＋`cycles/pipeline.py`）自動帶入病患識別碼並串接分析；分析歸檔後自動背景推送至 Doctor Toolbox 雲端／API（`ELC_DOCTOR_TOOLBOX_ARCHIVE_URL`，離線寫入 `_toolbox_outbox.jsonl` 自動補送），同源 `/toolbox` 亦自動跟隨最新完成循環。
 
 ---
 
@@ -681,6 +685,7 @@ PDF 輸出於 `data/output/*`（已 `.gitignore`，含 PHI 絕不進版控）。
 | `GET` | `/api/live/encounter/<cycle_id>/decision-bundle` | 取得單一看診循環統一 Encounter Decision Bundle（Phase 41） | 院內信任 |
 | `POST` | `/api/live/encounter/<cycle_id>/action` | 統一動作派發（`write_his_soap` / `commit_toolbox_record` / `audit_decision` / `handoff_*` / `selfpay_feedback` / `rerun_brain`，Phase 41–43） | 院內信任 |
 | `POST` / `GET` | `/api/clinic-assist/*` | Phase 10 臨床決策大腦 7 支端點（處方終檢、跨次交班本、自費互補建議，Phase 40） | 院內信任 |
+| `POST` / `GET` | `/api/patient-archives/*` | 病患臨床分析自動歸檔 7 支端點（JSON/MD 讀取、跨次時間軸、原始版本、統計、夜間整併、Doctor Toolbox Outbox 補送，Phase 45） | 院內信任 |
 
 > 完整 API Payload 契約與串接範例請見 [`apiconnect.md`](apiconnect.md)。
 
