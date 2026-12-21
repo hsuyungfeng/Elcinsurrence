@@ -359,7 +359,114 @@
     },
     getState: function () {
       return Object.assign({}, state);
-    }
+    },
+    photoIntake: {
+      checkCertStatus: async function (bannerEl) {
+        if (!bannerEl) return null;
+        try {
+          const resp = await fetch('/api/photo-intake/cert-status');
+          if (!resp.ok) return null;
+          const data = await resp.json();
+          if (data.warning) {
+            bannerEl.textContent = '憑證到期警示：照片上傳 HTTPS 憑證將於 ' + String(data.days_left ?? '?') + ' 天內到期，請儘速更新。';
+            bannerEl.hidden = false;
+          } else {
+            bannerEl.hidden = true;
+          }
+          return data;
+        } catch (_err) {
+          return null;
+        }
+      },
+      issueTicket: async function (opts) {
+        const resp = await fetch('/api/photo-intake/tickets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(opts || {}),
+        });
+        if (!resp.ok) throw new Error('ticket_issue_failed');
+        return resp.json();
+      },
+      renderPendingPanel: async function (container, opts) {
+        if (!container) return;
+        const physician = (opts && opts.physician) || 'unknown';
+        const onSoapRef = opts && opts.onSoapRef;
+        while (container.firstChild) container.removeChild(container.firstChild);
+
+        const resp = await fetch('/api/photo-intake/pending');
+        if (!resp.ok) {
+          const err = document.createElement('p');
+          err.textContent = '無法載入待確認照片清單';
+          container.appendChild(err);
+          return;
+        }
+        const data = await resp.json();
+        const photos = Array.isArray(data.photos) ? data.photos : [];
+        if (photos.length === 0) {
+          const empty = document.createElement('p');
+          empty.textContent = '目前無待確認照片';
+          container.appendChild(empty);
+          return;
+        }
+
+        photos.forEach(function (p) {
+          const row = document.createElement('div');
+          row.className = 'photo-intake-item';
+
+          const info = document.createElement('span');
+          const consentText = p.category === 'body_part'
+            ? (p.consent_obtained ? '已同意(' + String(p.consent_method || '') + ')' : '未同意')
+            : '免同意';
+          info.textContent = String(p.photo_id).slice(0, 8) + '｜' + String(p.category) + '｜' + consentText + ' ';
+          row.appendChild(info);
+
+          const btnFile = document.createElement('button');
+          btnFile.type = 'button';
+          btnFile.textContent = '納入病歷';
+          btnFile.addEventListener('click', async function () {
+            const r = await fetch('/api/photo-intake/photos/' + encodeURIComponent(p.photo_id) + '/file', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ physician: physician }),
+            });
+            const j = await r.json().catch(function () { return {}; });
+            if (r.ok && j.soap_reference && typeof onSoapRef === 'function') {
+              onSoapRef(j.soap_reference);
+            }
+          });
+          row.appendChild(btnFile);
+
+          const btnVoid = document.createElement('button');
+          btnVoid.type = 'button';
+          btnVoid.textContent = '作廢';
+          btnVoid.addEventListener('click', async function () {
+            await fetch('/api/photo-intake/photos/' + encodeURIComponent(p.photo_id) + '/void', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ physician: physician, reason: 'ui_void' }),
+            });
+          });
+          row.appendChild(btnVoid);
+
+          const btnReassign = document.createElement('button');
+          btnReassign.type = 'button';
+          btnReassign.textContent = '改病人';
+          btnReassign.addEventListener('click', async function () {
+            const newPk = window.prompt('請輸入新病人 patient_key：');
+            const newInc = window.prompt('請輸入新看診 intake_id：');
+            if (!newPk || !newInc) return;
+            await fetch('/api/photo-intake/photos/' + encodeURIComponent(p.photo_id) + '/reassign', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ physician: physician, new_patient_key: newPk, new_intake_id: newInc }),
+            });
+          });
+          row.appendChild(btnReassign);
+
+          container.appendChild(row);
+        });
+      },
+    },
   };
 
   if (document.readyState === 'loading') {

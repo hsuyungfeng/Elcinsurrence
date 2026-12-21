@@ -185,6 +185,45 @@ def test_local_upload_retention_and_status_zero_phi(tmp_path: Path):
     assert not (out_dir / f"elc-backup-{old_stamp}.tar.gz.enc").exists()
     assert len(list(cloud_dir.glob("*.tar.gz.enc"))) == 1
 
+
+def test_backup_includes_clinical_photos_and_size_warning(tmp_path: Path, monkeypatch):
+    """驗證 clinical_photos/ 與 db/clinical_photos.sqlite3 皆被打包涵蓋，且超過閾值會標記 size_warning。"""
+    data_dir = tmp_path / "data"
+    (data_dir / "db").mkdir(parents=True)
+    (data_dir / "clinical_photos" / "3503190424" / "inc-1").mkdir(parents=True)
+    photo_file = data_dir / "clinical_photos" / "3503190424" / "inc-1" / "sample.jpg"
+    photo_file.write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 2048)
+    photo_db = data_dir / "db" / "clinical_photos.sqlite3"
+    with sqlite3.connect(str(photo_db)) as conn:
+        conn.execute("CREATE TABLE clinical_photos (photo_id TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO clinical_photos VALUES ('p1')")
+        conn.commit()
+
+    key_file = tmp_path / "backup.key"
+    eb.generate_key_file(key_file)
+    out_dir = tmp_path / "out"
+    restore_dir = tmp_path / "restore"
+
+    monkeypatch.setenv("ELC_BACKUP_WARN_BYTES", "16")
+    result = eb.create_encrypted_backup(
+        data_dir=data_dir,
+        output_dir=out_dir,
+        key_file=key_file,
+        stamp="20261221T000000",
+        include_vault=False,
+    )
+    assert result["manifest"]["size_warning"] is True
+    assert result["manifest"]["warn_threshold_bytes"] == 16
+
+    eb.restore_encrypted_backup(
+        result["archive_path"],
+        key_file,
+        restore_dir,
+        manifest_path=result["manifest_path"],
+    )
+    assert (restore_dir / "data" / "clinical_photos" / "3503190424" / "inc-1" / "sample.jpg").is_file()
+    assert (restore_dir / "data" / "db" / "clinical_photos.sqlite3").is_file()
+
     st_text = status_file.read_text(encoding="utf-8")
     st_json = json.loads(st_text)
     assert st_json["status"] == "success"
@@ -219,3 +258,42 @@ def test_backup_sh_cloud_only_and_cli(tmp_path: Path):
     p_sh = subprocess.run(["bash", "deploy/backup.sh"], env=env, capture_output=True, text=True)
     assert p_sh.returncode == 0, f"STDERR: {p_sh.stderr}"
     assert len(list(cloud_dir.glob("*.tar.gz.enc"))) == 1
+
+
+def test_backup_includes_clinical_photos_and_size_warning(tmp_path: Path, monkeypatch):
+    """驗證 clinical_photos/ 與 db/clinical_photos.sqlite3 皆被打包涵蓋，且超過閾值會標記 size_warning。"""
+    data_dir = tmp_path / "data"
+    (data_dir / "db").mkdir(parents=True)
+    (data_dir / "clinical_photos" / "3503190424" / "inc-1").mkdir(parents=True)
+    photo_file = data_dir / "clinical_photos" / "3503190424" / "inc-1" / "sample.jpg"
+    photo_file.write_bytes(b"\xff\xd8\xff\xe0" + b"x" * 2048)
+    photo_db = data_dir / "db" / "clinical_photos.sqlite3"
+    with sqlite3.connect(str(photo_db)) as conn:
+        conn.execute("CREATE TABLE clinical_photos (photo_id TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO clinical_photos VALUES ('p1')")
+        conn.commit()
+
+    key_file = tmp_path / "backup.key"
+    eb.generate_key_file(key_file)
+    out_dir = tmp_path / "out"
+    restore_dir = tmp_path / "restore"
+
+    monkeypatch.setenv("ELC_BACKUP_WARN_BYTES", "16")
+    result = eb.create_encrypted_backup(
+        data_dir=data_dir,
+        output_dir=out_dir,
+        key_file=key_file,
+        stamp="20261221T000000",
+        include_vault=False,
+    )
+    assert result["manifest"]["size_warning"] is True
+    assert result["manifest"]["warn_threshold_bytes"] == 16
+
+    eb.restore_encrypted_backup(
+        result["archive_path"],
+        key_file,
+        restore_dir,
+        manifest_path=result["manifest_path"],
+    )
+    assert (restore_dir / "data" / "clinical_photos" / "3503190424" / "inc-1" / "sample.jpg").is_file()
+    assert (restore_dir / "data" / "db" / "clinical_photos.sqlite3").is_file()

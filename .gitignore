@@ -89,3 +89,6 @@ E4Btest.md
 
 # Recording cycle audio/transcript artifacts (contains PHI)
 data/cycles/
+data/clinical_photos/
+**/clinical_photos/
+**/clinical_photos.sqlite3*

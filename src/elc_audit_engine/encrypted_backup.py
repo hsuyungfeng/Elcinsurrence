@@ -255,9 +255,17 @@ def create_encrypted_backup(
             "ciphertext_sha256": ciphertext_sha,
             "ciphertext_hmac_sha256": ciphertext_hmac,
             "ciphertext_size": ciphertext_size,
+            "warn_threshold_bytes": int(os.environ.get("ELC_BACKUP_WARN_BYTES", str(2 * 1024 * 1024 * 1024))),
+            "size_warning": ciphertext_size > int(os.environ.get("ELC_BACKUP_WARN_BYTES", str(2 * 1024 * 1024 * 1024))),
             "file_count": meta["file_count"],
             "include_vault": bool(include_vault),
         }
+        if manifest["size_warning"]:
+            logger.warning(
+                "備份單包容量超過告警閾值：%s bytes > %s bytes",
+                ciphertext_size,
+                manifest["warn_threshold_bytes"],
+            )
         _atomic_write_json(manifest_path, manifest)
 
         return {
