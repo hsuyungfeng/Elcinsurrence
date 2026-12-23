@@ -178,7 +178,7 @@ def test_deduction_print_security(tmp_path):
     assert "<script>" not in content
     assert "&lt;script&gt;" in content
 
-def test_api_deduction_print(monkeypatch, make_api_app):
+def test_api_deduction_print(monkeypatch, make_api_app, facility_config):
     client = make_api_app().test_client()
 
     def mock_write(*args, **kwargs):

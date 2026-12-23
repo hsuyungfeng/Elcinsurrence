@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import os
 import sys
 from pathlib import Path
 
+import pytest
 from flask import Flask
 
 from elc_audit_engine.api.routes.photo_intake import bp as photo_intake_bp
@@ -14,6 +14,9 @@ from elc_audit_engine.api.routes.photo_intake import bp as photo_intake_bp
 CA_SRC = str(Path(__file__).resolve().parents[2] / "ClinicAssist" / "src")
 if CA_SRC not in sys.path:
     sys.path.insert(0, CA_SRC)
+
+# ClinicAssist 是私有兄弟儲存庫，CI 取不到時整個檔案跳過，而不是失敗。
+pytest.importorskip("clinic_assist.photo_intake")
 
 
 def _make_app():

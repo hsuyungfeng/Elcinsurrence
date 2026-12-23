@@ -33,7 +33,7 @@ def test_convert_docx_and_merge_pdfs(tmp_path):
     reader = PdfReader(str(output_pdf))
     assert len(reader.pages) >= 1
 
-def test_api_generate_evidence_packet(monkeypatch, make_api_app):
+def test_api_generate_evidence_packet(monkeypatch, make_api_app, facility_config):
     from unittest.mock import MagicMock
 
     mock_case_store = MagicMock()
@@ -59,7 +59,7 @@ def test_api_generate_evidence_packet(monkeypatch, make_api_app):
     assert "warning1" in data["warnings"]
 
 
-def test_api_evidence_packet_looks_up_attachments_by_case_id(monkeypatch, make_api_app):
+def test_api_evidence_packet_looks_up_attachments_by_case_id(monkeypatch, make_api_app, facility_config):
     """A-CR-03：附件以全域唯一 case_id 為鍵查詢（流水號 case_seq 跨月重複，
     以它查會把別的病患影像併進本案佐證包）；輸出檔名亦以 case_id 命名。"""
     from unittest.mock import MagicMock
@@ -86,7 +86,7 @@ def test_api_evidence_packet_looks_up_attachments_by_case_id(monkeypatch, make_a
     assert mock_write.call_args.kwargs["file_stem"] == "TEST-123"
 
 
-def test_api_evidence_packet_warns_on_legacy_case_seq_attachments(monkeypatch, make_api_app):
+def test_api_evidence_packet_warns_on_legacy_case_seq_attachments(monkeypatch, make_api_app, facility_config):
     """舊版以流水號存放的附件不自動併入（無法確認病患），但要在 warnings 提示。"""
     from unittest.mock import MagicMock
 
