@@ -83,6 +83,12 @@ class Win32WindowScreenshotter:
             user32 = ctypes.windll.user32  # type: ignore[attr-defined]
             kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
             psapi = ctypes.windll.psapi  # type: ignore[attr-defined]
+            kernel32.OpenProcess.argtypes = [ctypes.c_uint, ctypes.c_bool, ctypes.c_uint]
+            kernel32.OpenProcess.restype = ctypes.c_void_p
+            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel32.CloseHandle.restype = ctypes.c_bool
+            psapi.GetModuleBaseNameW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint]
+            psapi.GetModuleBaseNameW.restype = ctypes.c_uint
             target_lower = (app_name or "").strip().lower()
             found: list[Tuple[int, int, int, int]] = []
 
@@ -159,13 +165,35 @@ class Win32InputDriver:
         self._hotkey_fn = hotkey_fn
         self._sleep_fn = sleep_fn
 
+    @staticmethod
+    def _configure_clipboard_api() -> Tuple[object, object]:
+        """Configure 64-bit safe argtypes/restype for Win32 clipboard ctypes calls."""
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_bool
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_bool
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = ctypes.c_bool
+        user32.GetClipboardData.argtypes = [ctypes.c_uint]
+        user32.GetClipboardData.restype = ctypes.c_void_p
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_bool
+        return user32, kernel32
+
     def _get_clipboard(self) -> str:
         if self._clipboard_get_fn is not None:
             return self._clipboard_get_fn()
         if sys.platform != "win32":
             raise RuntimeError("Win32 clipboard unavailable on non-Windows platform")
-        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        user32, kernel32 = self._configure_clipboard_api()
         if not user32.OpenClipboard(None):
             return ""
         try:
@@ -188,8 +216,7 @@ class Win32InputDriver:
             return
         if sys.platform != "win32":
             raise RuntimeError("Win32 clipboard unavailable on non-Windows platform")
-        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        user32, kernel32 = self._configure_clipboard_api()
         encoded = (text + "\x00").encode("utf-16-le")
         if not user32.OpenClipboard(None):
             raise RuntimeError("Failed to open Windows clipboard")
@@ -199,6 +226,8 @@ class Win32InputDriver:
             if not hmem:
                 raise RuntimeError("GlobalAlloc failed for clipboard")
             ptr = kernel32.GlobalLock(hmem)
+            if not ptr:
+                raise RuntimeError("GlobalLock failed for clipboard")
             try:
                 ctypes.memmove(ptr, encoded, len(encoded))
             finally:
