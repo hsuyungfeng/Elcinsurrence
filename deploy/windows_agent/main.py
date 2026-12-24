@@ -666,10 +666,7 @@ def _launch_traffic_bar(
             supervisor.start()
     elif sv_exe and Path(sv_exe).exists():
         try:
-            supervisor = SoapVoiceSupervisor(
-                exe_path=str(sv_exe),
-                port=settings.soapvoice_control_port,
-            )
+            supervisor = SoapVoiceSupervisor(exe_path=str(sv_exe))
             supervisor.start()
             logger.info("SoapVoice Supervisor 已啟動並看管：%s", sv_exe)
         except Exception as exc:
