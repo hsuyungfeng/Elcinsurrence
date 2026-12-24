@@ -224,9 +224,11 @@ class HISPushAutomator:
         self,
         runner: AgentDesktopRunner,
         profiles: Optional[Dict[str, Any]] = None,
+        visual_fallback: Optional[Any] = None,
     ):
         self.runner = runner
         self.profiles = profiles or DEFAULT_HIS_PROFILES
+        self.visual_fallback = visual_fallback
 
     def match_fields_to_refs(
         self,
@@ -282,6 +284,7 @@ class HISPushAutomator:
         case_payload: Dict[str, Any],
         max_retries: int = 2,
         write_soap_only: bool = False,
+        patient_check_fn: Optional[Callable[[], bool]] = None,
     ) -> Dict[str, Any]:
         """Execute Observe–Act–Verify loop to push S/O/A/P into HIS.
 
@@ -327,7 +330,28 @@ class HISPushAutomator:
 
             elem = matched_refs.get(f_key)
             if not elem:
-                # Field not found in UI, fall back to Tier 3 copy card
+                # Tier 2.5: Opt-in visual RIL fallback for S/O/A/P fields
+                if self.visual_fallback is not None and f_key in {"soap_s", "soap_o", "soap_a", "soap_p"}:
+                    field_meta = (self.profiles.get(vendor_key) or {}).get("fields", {}).get(f_key, {})
+                    target_label = field_meta.get("name") or f_key
+                    vf_res = self.visual_fallback.locate_and_fill(
+                        app_name=app_name,
+                        field_key=f_key,
+                        target_label=target_label,
+                        target_text=target_text,
+                        patient_check_fn=patient_check_fn,
+                    )
+                    if vf_res.verified:
+                        results[f_key] = WriteResult(
+                            field_key=f_key,
+                            ref_id="visual_ril",
+                            target_value=target_text,
+                            actual_value=vf_res.actual_value,
+                            verified=True,
+                            tier_used="tier2_5_visual_ril",
+                        )
+                        continue
+                # Field not found in UI (or visual fallback declined), fall back to Tier 3 copy card
                 fallback_copy_card[f_key] = target_text
                 results[f_key] = WriteResult(
                     field_key=f_key,
@@ -373,6 +397,28 @@ class HISPushAutomator:
                         break
 
             if not written:
+                # Tier 2.5: Opt-in visual RIL fallback for S/O/A/P fields when Tier 1/2 failed
+                if self.visual_fallback is not None and f_key in {"soap_s", "soap_o", "soap_a", "soap_p"}:
+                    field_meta = (self.profiles.get(vendor_key) or {}).get("fields", {}).get(f_key, {})
+                    target_label = field_meta.get("name") or f_key
+                    vf_res = self.visual_fallback.locate_and_fill(
+                        app_name=app_name,
+                        field_key=f_key,
+                        target_label=target_label,
+                        target_text=target_text,
+                        patient_check_fn=patient_check_fn,
+                    )
+                    if vf_res.verified:
+                        results[f_key] = WriteResult(
+                            field_key=f_key,
+                            ref_id="visual_ril",
+                            target_value=target_text,
+                            actual_value=vf_res.actual_value,
+                            verified=True,
+                            tier_used="tier2_5_visual_ril",
+                            retries=retries,
+                        )
+                        continue
                 # Tier 3 Fallback
                 fallback_copy_card[f_key] = target_text
                 results[f_key] = WriteResult(

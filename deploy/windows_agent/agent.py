@@ -55,6 +55,11 @@ class AgentConfig:
     poll_interval: float = 5.0
     heartbeat_interval: float = 30.0
     version: str = "1.0.0"
+    # Opt-in Tier 2.5 visual RIL fallback (disabled by default)
+    enable_visual_fallback: bool = False
+    vlm_base_url: str = "http://127.0.0.1:8080/v1"
+    vlm_model: str = "Qwen4-35B-A3B-UD-Q4_K_XL"
+    dpi_scale: float = 1.0
 
 
 class DefaultHttpClient:
@@ -281,6 +286,14 @@ class WindowsAgent:
             self.report_job_status(job_id, "FAILED", failure_reason=reason)
             return {"status": "failed", "job_id": job_id, "reason": reason}
 
+        def _check_patient_matches() -> bool:
+            if self.current_patient_getter is None:
+                return False
+            try:
+                return self.current_patient_getter() == case_id
+            except Exception:
+                return False
+
         # 3. Write via Automator (§8.3, §8.9 只寫 S/O/A/P)
         try:
             push_summary = self.automator.push_case_to_his(
@@ -288,6 +301,7 @@ class WindowsAgent:
                 app_name=self.config.app_name,
                 case_payload=payload,
                 write_soap_only=True,
+                patient_check_fn=_check_patient_matches,
             )
         except (StaleRefError, AgentDesktopError) as exc:
             # WR-09：push 已開始，UI 例外發生時無法確定寫入是否已生效，不得回報 FAILED（會被重新排隊）。
