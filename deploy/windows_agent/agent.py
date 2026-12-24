@@ -335,9 +335,16 @@ class WindowsAgent:
                 self.report_job_status(job_id, "FAILED", failure_reason=reason)
                 return {"status": "failed", "job_id": job_id, "reason": reason}
 
-            if readback.replace("\r\n", "\n").strip() != combined_text.replace("\r\n", "\n").strip():
+            norm_expected = " ".join(combined_text.replace("\r\n", "\n").split())
+            norm_readback = " ".join((readback or "").replace("\r\n", "\n").split())
+            if not norm_readback or (norm_expected != norm_readback and norm_expected not in norm_readback):
                 reason = "readback_mismatch"
-                logger.warning("Single-box SOAP readback mismatch for job_id=%s", job_id)
+                logger.warning(
+                    "Single-box SOAP readback mismatch for job_id=%s (expected_len=%d, readback_len=%d)",
+                    job_id,
+                    len(norm_expected),
+                    len(norm_readback),
+                )
                 self.report_job_status(job_id, "FAILED", failure_reason=reason)
                 return {"status": "failed", "job_id": job_id, "reason": reason}
 

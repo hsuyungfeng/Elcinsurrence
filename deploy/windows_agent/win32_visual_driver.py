@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 import io
 import logging
+import struct
 import sys
 import time
 import urllib.parse
@@ -24,7 +25,10 @@ from elc_audit_engine.visual_fallback.vlm_client import VisualVLMClient
 logger = logging.getLogger("windows_agent.win32_visual_driver")
 
 # Win32 constants
+CF_TEXT = 1
 CF_UNICODETEXT = 13
+CF_LOCALE = 16
+LCID_ZH_TW = 0x0404
 GMEM_MOVEABLE = 0x0002
 INPUT_MOUSE = 0
 INPUT_KEYBOARD = 1
@@ -198,15 +202,22 @@ class Win32InputDriver:
             return ""
         try:
             handle = user32.GetClipboardData(CF_UNICODETEXT)
-            if not handle:
-                return ""
-            ptr = kernel32.GlobalLock(handle)
-            if not ptr:
-                return ""
-            try:
-                return ctypes.wstring_at(ptr)
-            finally:
-                kernel32.GlobalUnlock(handle)
+            if handle:
+                ptr = kernel32.GlobalLock(handle)
+                if ptr:
+                    try:
+                        return ctypes.wstring_at(ptr)
+                    finally:
+                        kernel32.GlobalUnlock(handle)
+            ansi_handle = user32.GetClipboardData(CF_TEXT)
+            if ansi_handle:
+                ptr = kernel32.GlobalLock(ansi_handle)
+                if ptr:
+                    try:
+                        return ctypes.string_at(ptr).decode("cp950", errors="replace")
+                    finally:
+                        kernel32.GlobalUnlock(ansi_handle)
+            return ""
         finally:
             user32.CloseClipboard()
 
@@ -217,22 +228,33 @@ class Win32InputDriver:
         if sys.platform != "win32":
             raise RuntimeError("Win32 clipboard unavailable on non-Windows platform")
         user32, kernel32 = self._configure_clipboard_api()
-        encoded = (text + "\x00").encode("utf-16-le")
-        if not user32.OpenClipboard(None):
-            raise RuntimeError("Failed to open Windows clipboard")
-        try:
-            user32.EmptyClipboard()
-            hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(encoded))
+        # 舊版 Windows Edit 元件需要 CRLF (\r\n) 才能正常換行
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+        utf16_bytes = (normalized + "\x00").encode("utf-16-le")
+        ansi_bytes = normalized.encode("cp950", errors="replace") + b"\x00"
+        locale_bytes = struct.pack("<I", LCID_ZH_TW)
+
+        def _alloc_and_set(fmt: int, data: bytes) -> None:
+            hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
             if not hmem:
                 raise RuntimeError("GlobalAlloc failed for clipboard")
             ptr = kernel32.GlobalLock(hmem)
             if not ptr:
                 raise RuntimeError("GlobalLock failed for clipboard")
             try:
-                ctypes.memmove(ptr, encoded, len(encoded))
+                ctypes.memmove(ptr, data, len(data))
             finally:
                 kernel32.GlobalUnlock(hmem)
-            user32.SetClipboardData(CF_UNICODETEXT, hmem)
+            user32.SetClipboardData(fmt, hmem)
+
+        if not user32.OpenClipboard(None):
+            raise RuntimeError("Failed to open Windows clipboard")
+        try:
+            user32.EmptyClipboard()
+            # 同時寫入 Unicode + CP950 (Big5) + zh-TW Locale，讓展望 HIS 等非 Unicode 舊程式不亂碼
+            _alloc_and_set(CF_UNICODETEXT, utf16_bytes)
+            _alloc_and_set(CF_TEXT, ansi_bytes)
+            _alloc_and_set(CF_LOCALE, locale_bytes)
         finally:
             user32.CloseClipboard()
 
