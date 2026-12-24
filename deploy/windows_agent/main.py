@@ -483,6 +483,11 @@ def main(
 
     # Create WindowsAgent instance
     from deploy.windows_agent.agent import AgentConfig, WindowsAgent
+    from deploy.windows_agent.win32_visual_driver import (
+        build_win32_visual_fallback,
+        derive_vlm_base_url,
+    )
+    resolved_vlm_url = derive_vlm_base_url(server_url, settings.vlm_base_url)
     agent_cfg = AgentConfig(
         server_url=server_url,
         agent_id=settings.agent_id,
@@ -490,15 +495,30 @@ def main(
         vendor_key=settings.vendor_key,
         app_name=settings.app_name,
         calibrated=not is_standby,
+        enable_visual_fallback=settings.enable_visual_fallback,
+        vlm_base_url=resolved_vlm_url,
+        vlm_model=settings.vlm_model,
+        dpi_scale=settings.dpi_scale if settings.dpi_scale > 0 else 1.0,
     )
     if agent_factory:
         agent = agent_factory(agent_cfg, store, settings.machine_id)
     else:
+        visual_fallback = (
+            build_win32_visual_fallback(
+                server_url=server_url,
+                vlm_base_url=settings.vlm_base_url,
+                vlm_model=settings.vlm_model,
+                dpi_scale=settings.dpi_scale,
+            )
+            if settings.enable_visual_fallback
+            else None
+        )
         agent = WindowsAgent(
             config=agent_cfg,
             calibration_store=store,
             machine_id=settings.machine_id,
             allow_uncalibrated=is_standby,
+            visual_fallback=visual_fallback,
         )
 
     # Phase 32-A（改進計畫 B1）：預設啟動快捷列，HIS 輪詢移至背景執行緒。

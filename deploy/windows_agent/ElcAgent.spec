@@ -21,6 +21,13 @@ datas = [
 hiddenimports = [
     "elc_audit_engine.agent_desktop_bridge",
     "elc_audit_engine.his_calibration",
+    "elc_audit_engine.visual_fallback",
+    "elc_audit_engine.visual_fallback.ril_parser",
+    "elc_audit_engine.visual_fallback.safety_gate",
+    "elc_audit_engine.visual_fallback.vlm_client",
+    "elc_audit_engine.visual_fallback.handler",
+    "deploy.windows_agent.win32_visual_driver",
+    "PIL.ImageGrab",
     "deploy.windows_agent.discovery",
     "deploy.windows_agent.config",
     "deploy.windows_agent.review_client",

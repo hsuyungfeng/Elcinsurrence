@@ -115,9 +115,13 @@ class WindowsAgent:
         allow_uncalibrated: bool = False,
         calibration_store: Optional[CalibrationStore] = None,
         machine_id: Optional[str] = None,
+        visual_fallback: Optional[Any] = None,
     ):
         self.config = config
-        self.automator = automator or HISPushAutomator(runner=AgentDesktopRunner())
+        self.automator = automator or HISPushAutomator(
+            runner=AgentDesktopRunner(),
+            visual_fallback=visual_fallback,
+        )
         self.http_client = http_client or DefaultHttpClient(
             server_url=config.server_url,
             agent_key=config.agent_key,

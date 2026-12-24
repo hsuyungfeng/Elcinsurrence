@@ -68,6 +68,10 @@ class AgentSettings:
     soapvoice_exe_path: str = ""
     reviewer_id: str = ""
     enable_live_sse: bool = True
+    enable_visual_fallback: bool = False
+    vlm_base_url: str = ""
+    vlm_model: str = "Qwen4-35B-A3B-UD-Q4_K_XL"
+    dpi_scale: float = 0.0
 
 
 def bundled_template_path() -> Optional[Path]:
@@ -114,6 +118,10 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
                     facility_code=data.get("facility_code", ""),
                     reviewer_id=data.get("reviewer_id", ""),
                     enable_live_sse=bool(data.get("enable_live_sse", True)),
+                    enable_visual_fallback=bool(data.get("enable_visual_fallback", False)),
+                    vlm_base_url=data.get("vlm_base_url", ""),
+                    vlm_model=data.get("vlm_model", "Qwen4-35B-A3B-UD-Q4_K_XL"),
+                    dpi_scale=float(data.get("dpi_scale", 0.0)),
                 )
                 save_settings(target_path, settings)
                 return settings
@@ -140,6 +148,10 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
             facility_code=data.get("facility_code", ""),
             reviewer_id=data.get("reviewer_id", ""),
             enable_live_sse=bool(data.get("enable_live_sse", True)),
+            enable_visual_fallback=bool(data.get("enable_visual_fallback", False)),
+            vlm_base_url=data.get("vlm_base_url", ""),
+            vlm_model=data.get("vlm_model", "Qwen4-35B-A3B-UD-Q4_K_XL"),
+            dpi_scale=float(data.get("dpi_scale", 0.0)),
         )
     except Exception as exc:
         logger.warning(
@@ -172,6 +184,10 @@ def save_settings(path: Optional[Path], settings: AgentSettings) -> Path:
         "facility_code": settings.facility_code,
         "reviewer_id": settings.reviewer_id,
         "enable_live_sse": settings.enable_live_sse,
+        "enable_visual_fallback": settings.enable_visual_fallback,
+        "vlm_base_url": settings.vlm_base_url,
+        "vlm_model": settings.vlm_model,
+        "dpi_scale": settings.dpi_scale,
     }
 
     raw_json = json.dumps(data, indent=2, ensure_ascii=False)
