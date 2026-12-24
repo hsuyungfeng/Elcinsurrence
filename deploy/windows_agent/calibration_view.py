@@ -307,12 +307,26 @@ def run_calibration_wizard(
             btn_finalize.config(state="disabled")
             return
 
-        passed = wizard.readback_test(write_and_read_fn)
+        # 先暫時縮起置頂的校正視窗，避免擋住展望 HIS 的 SOAP 文字框點擊座標
+        try:
+            root.withdraw()
+            root.update()
+        except Exception:
+            pass
+        try:
+            passed = wizard.readback_test(write_and_read_fn)
+        finally:
+            try:
+                root.deiconify()
+                root.lift()
+                root.update()
+            except Exception:
+                pass
         if passed:
             readback_status_var.set(f"讀寫測試通過！探針字串 '{PROBE_TEXT}' 成功寫入並讀回比對一致。")
             btn_finalize.config(state="normal")
         else:
-            readback_status_var.set("讀寫測試失敗：寫入值與讀回值不一致，請檢查 HIS 焦點或欄位控制項。")
+            readback_status_var.set("讀寫測試失敗：寫入值與讀回值不一致，請檢查展望 HIS 是否開啟測試病歷並可輸入。")
             btn_finalize.config(state="disabled")
 
     def _on_finalize():

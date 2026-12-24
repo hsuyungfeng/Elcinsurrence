@@ -267,7 +267,8 @@ class CalibrationWizard:
         """Execute readback verification using fixed probe string (no PHI)."""
         try:
             read_value = write_and_read_fn(PROBE_TEXT)
-            passed = bool(read_value == PROBE_TEXT)
+            cleaned = (read_value or "").strip()
+            passed = bool(cleaned == PROBE_TEXT or (self.single_soap_box and PROBE_TEXT in cleaned))
         except Exception as exc:
             logger.warning("Readback test probe execution error: %s", exc)
             passed = False

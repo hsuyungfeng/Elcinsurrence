@@ -271,11 +271,11 @@ class Win32InputDriver:
         try:
             self._set_clipboard(text)
             self._click_abs(abs_x, abs_y)
-            self._sleep_fn(0.05)
+            self._sleep_fn(0.20)
             self._send_ctrl_key(VK_A)
-            self._sleep_fn(0.03)
-            self._send_ctrl_key(VK_V)
             self._sleep_fn(0.08)
+            self._send_ctrl_key(VK_V)
+            self._sleep_fn(0.15)
         finally:
             try:
                 self._set_clipboard(saved_clipboard)
@@ -292,9 +292,9 @@ class Win32InputDriver:
         try:
             self._set_clipboard("")
             self._send_ctrl_key(VK_A)
-            self._sleep_fn(0.03)
-            self._send_ctrl_key(VK_C)
             self._sleep_fn(0.08)
+            self._send_ctrl_key(VK_C)
+            self._sleep_fn(0.15)
             return self._get_clipboard()
         finally:
             try:
