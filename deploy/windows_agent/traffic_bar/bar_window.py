@@ -109,8 +109,9 @@ def build_view_model(
     toast_override: Optional[str] = None,
 ) -> BarViewModel:
     """由 BarController 當前狀態建構檢視模型純資料結構。"""
-    st = controller.bar_state()
-    txt = toast_override if toast_override else controller.status()
+    st = controller.bar_state() if callable(controller.bar_state) else controller.bar_state
+    raw_status = controller.status() if callable(controller.status) else controller.status
+    txt = toast_override if toast_override else raw_status
 
     red_en = "red" in ENABLED.get(st, frozenset()) and controller.pending_action is None
     green_en = "green" in ENABLED.get(st, frozenset()) and controller.pending_action is None

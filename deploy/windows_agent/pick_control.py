@@ -110,8 +110,10 @@ def pick_selector(
     snapshot_fn: Callable[[str], List[Any]],
     app_name: str,
     point_fn: Optional[Callable[[], Optional[Tuple[int, int]]]] = None,
+    *,
+    allow_coord_fallback: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Query snapshot and find selector via focused element or cursor click."""
+    """Query snapshot and find selector via focused element, cursor UIA hit, or Win32 coord fallback."""
     try:
         elements = snapshot_fn(app_name) or []
 
@@ -133,6 +135,8 @@ def pick_selector(
                     sel = selector_from_element(target)
                     if sel:
                         return sel
+                if allow_coord_fallback:
+                    return {"mode": "visual_coord", "x": int(x), "y": int(y)}
 
         return None
     except Exception as exc:

@@ -176,3 +176,19 @@ def test_elc_agent_spec_contains_visual_fallback_hiddenimports() -> None:
         "PIL.ImageGrab",
     ):
         assert expected in content, f"Missing hiddenimport in ElcAgent.spec: {expected}"
+
+
+def test_pick_selector_coord_fallback_when_uia_empty() -> None:
+    from deploy.windows_agent.pick_control import pick_selector
+
+    # 預設關閉（保持既有 UIA 行為）
+    assert pick_selector(lambda _app: [], "wha.exe", lambda: (320, 480)) is None
+    # 開啟視覺座標 fallback 時回傳 Win32 滑鼠座標
+    sel = pick_selector(
+        lambda _app: [],
+        "wha.exe",
+        lambda: (320, 480),
+        allow_coord_fallback=True,
+    )
+    assert sel == {"mode": "visual_coord", "x": 320, "y": 480}
+

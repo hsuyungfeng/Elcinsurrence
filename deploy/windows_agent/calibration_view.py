@@ -66,9 +66,13 @@ def describe_item(item: Any) -> str:
 
     detected = getattr(item, "detected", None)
     suggested = getattr(item, "suggested", None)
+    confirmed = getattr(item, "confirmed", None)
 
-    if detected or suggested:
-        source = detected or suggested
+    source = confirmed or detected or suggested
+    if isinstance(source, dict) and source.get("mode") == "visual_coord":
+        return f"已記錄視覺座標 (x={source.get('x')}, y={source.get('y')})"
+
+    if detected or suggested or confirmed:
         auto_id = source.get("automation_id") if isinstance(source, dict) else getattr(source, "automation_id", None)
         name = source.get("name") if isinstance(source, dict) else getattr(source, "name", None)
         ctype = source.get("control_type") if isinstance(source, dict) else getattr(source, "control_type", None)
@@ -100,6 +104,8 @@ def handle_pick_result(wizard: Any, selector: Optional[Dict[str, Any]]) -> str:
 def run_calibration_wizard(
     wizard: CalibrationWizard,
     write_and_read_fn: Optional[Callable[[str], str]] = None,
+    *,
+    allow_coord_fallback: bool = False,
 ) -> None:
     """Launch the Tkinter calibration wizard window.
 
@@ -259,7 +265,12 @@ def run_calibration_wizard(
             except ImportError:
                 from pick_control import default_point_fn, pick_selector  # type: ignore[no-redef]
 
-            sel = pick_selector(wizard.runner_snapshot_fn, wizard.app_name, default_point_fn)
+            sel = pick_selector(
+                wizard.runner_snapshot_fn,
+                wizard.app_name,
+                default_point_fn,
+                allow_coord_fallback=allow_coord_fallback,
+            )
             res = handle_pick_result(wizard, sel)
             if res == "need_installer":
                 messagebox.showinfo(

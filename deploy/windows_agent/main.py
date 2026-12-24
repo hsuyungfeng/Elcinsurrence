@@ -427,6 +427,39 @@ def main(
         say("連線失敗：無法連上伺服器或認證未通過。")
         return 1
 
+    def _make_visual_probe_fn(wizard_obj: Any) -> Callable[[str], str]:
+        """Build a Win32 click+paste+readback probe using the calibrated S (or first writable) coordinate."""
+
+        def _probe(probe_text: str) -> str:
+            from deploy.windows_agent.win32_visual_driver import Win32InputDriver
+
+            target_xy: Optional[tuple[int, int]] = None
+            for preferred in ("S", "O", "A", "P"):
+                for it in getattr(wizard_obj, "items", []):
+                    if getattr(it, "section", None) == preferred:
+                        sel = getattr(it, "confirmed", None)
+                        if isinstance(sel, dict) and sel.get("mode") == "visual_coord":
+                            target_xy = (int(sel["x"]), int(sel["y"]))
+                            break
+                if target_xy is not None:
+                    break
+
+            if target_xy is None:
+                return ""
+
+            driver = Win32InputDriver(origin_getter=lambda: (0, 0))
+            x, y = target_xy
+            driver.click_and_paste(x, y, probe_text)
+            readback = driver.readback_focused_field()
+            # 驗證完畢後清空探針字串，不殘留於測試病歷
+            try:
+                driver.click_and_paste(x, y, "")
+            except Exception:
+                pass
+            return readback
+
+        return _probe
+
     # Handle --calibrate
     if args.calibrate:
         if calibration_launcher:
@@ -442,7 +475,11 @@ def main(
                 machine_id=settings.machine_id,
                 actor_id="operator",
             )
-            run_calibration_wizard(wizard)
+            run_calibration_wizard(
+                wizard,
+                write_and_read_fn=_make_visual_probe_fn(wizard) if settings.enable_visual_fallback else None,
+                allow_coord_fallback=settings.enable_visual_fallback,
+            )
         return 0
 
     # Default / --run mode
@@ -469,7 +506,11 @@ def main(
                 machine_id=settings.machine_id,
                 actor_id="operator",
             )
-            run_calibration_wizard(wizard)
+            run_calibration_wizard(
+                wizard,
+                write_and_read_fn=_make_visual_probe_fn(wizard) if settings.enable_visual_fallback else None,
+                allow_coord_fallback=settings.enable_visual_fallback,
+            )
 
     # Re-check calibration readiness after wizard (or initial check)
     prof_current = store.load(settings.vendor_key, settings.machine_id)
