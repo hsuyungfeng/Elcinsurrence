@@ -508,8 +508,16 @@ class TrafficBarWindow:
             except Exception as exc:
                 logger.debug("tick_server error: %s", exc)
 
-        self._refresh_view()
-        self.root.after(self.poll_interval_ms, self._on_tick)
+        try:
+            self._refresh_view()
+        except Exception as exc:
+            logger.debug("_refresh_view error: %s", exc)
+        finally:
+            try:
+                if self.root.winfo_exists():
+                    self.root.after(self.poll_interval_ms, self._on_tick)
+            except Exception:
+                pass
 
     def _refresh_view(self) -> None:
         """根據 ViewModel 刷新 UI 視覺呈現。"""

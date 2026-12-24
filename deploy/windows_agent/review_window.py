@@ -32,7 +32,19 @@ def run_review_window(
     import tkinter as tk
     from tkinter import messagebox, ttk
 
-    root = tk.Tk()
+    parent = getattr(tk, "_default_root", None)
+    owns_mainloop = True
+    if parent is not None:
+        try:
+            if parent.winfo_exists():
+                root = tk.Toplevel(parent)
+                owns_mainloop = False
+            else:
+                root = tk.Tk()
+        except Exception:
+            root = tk.Tk()
+    else:
+        root = tk.Tk()
     root.title("Elcinsurrence - SOAP 審核視窗")
     screen_w = root.winfo_screenwidth()
     screen_h = root.winfo_screenheight()
@@ -57,11 +69,11 @@ def run_review_window(
     top_frame = ttk.LabelFrame(root, text="待審病歷", padding=6)
     top_frame.pack(side="top", fill="x", padx=10, pady=(6, 4))
 
-    list_var = tk.StringVar()
+    list_var = tk.StringVar(master=root)
     draft_selector = ttk.Combobox(top_frame, textvariable=list_var, state="readonly", width=48)
     draft_selector.pack(side="left", padx=5)
 
-    status_var = tk.StringVar(value="就緒")
+    status_var = tk.StringVar(master=root, value="就緒")
     status_bar = ttk.Label(root, textvariable=status_var, relief="sunken", anchor="w", padding=4)
     status_bar.pack(side="bottom", fill="x")
 
@@ -236,4 +248,5 @@ def run_review_window(
         draft_selector.current(0)
     else:
         _refresh_pending()
-    root.mainloop()
+    if owns_mainloop:
+        root.mainloop()
