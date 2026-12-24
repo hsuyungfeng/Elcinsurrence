@@ -618,7 +618,7 @@ def _run_polling_loop(
         stop_event: `threading.Event`；設定後迴圈結束（背景執行緒用）。
     """
     backoff = 2.0
-    max_backoff = 300.0
+    max_backoff = 2.0
     try:
         while not (stop_event is not None and stop_event.is_set()):
             try:

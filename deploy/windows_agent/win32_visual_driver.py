@@ -228,8 +228,14 @@ class Win32InputDriver:
         if sys.platform != "win32":
             raise RuntimeError("Win32 clipboard unavailable on non-Windows platform")
         user32, kernel32 = self._configure_clipboard_api()
-        # 舊版 Windows Edit 元件需要 CRLF (\r\n) 才能正常換行
-        normalized = text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\r\n")
+        # 舊版 Windows Edit 元件需要 CRLF (\r\n) 才能正常換行；將 CP950 缺字之破折號等轉為相容字元
+        normalized = (
+            text.replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace("\u2014", "-")
+            .replace("\u2013", "-")
+            .replace("\n", "\r\n")
+        )
         utf16_bytes = (normalized + "\x00").encode("utf-16-le")
         ansi_bytes = normalized.encode("cp950", errors="replace") + b"\x00"
         locale_bytes = struct.pack("<I", LCID_ZH_TW)

@@ -34,8 +34,14 @@ def run_review_window(
 
     root = tk.Tk()
     root.title("Elcinsurrence - SOAP 審核視窗")
-    root.geometry("920x560")
-    root.minsize(720, 440)
+    screen_w = root.winfo_screenwidth()
+    screen_h = root.winfo_screenheight()
+    win_w = min(640, max(480, int(screen_w * 0.42)))
+    win_h = min(760, max(480, screen_h - 90))
+    pos_x = max(0, screen_w - win_w - 8)
+    pos_y = 20
+    root.geometry(f"{win_w}x{win_h}+{pos_x}+{pos_y}")
+    root.minsize(460, 440)
     from deploy.windows_agent.window_utils import keep_on_top
     from deploy.windows_agent.win32_visual_driver import (
         format_combined_soap,
@@ -52,7 +58,7 @@ def run_review_window(
     top_frame.pack(side="top", fill="x", padx=10, pady=(6, 4))
 
     list_var = tk.StringVar()
-    draft_selector = ttk.Combobox(top_frame, textvariable=list_var, state="readonly", width=55)
+    draft_selector = ttk.Combobox(top_frame, textvariable=list_var, state="readonly", width=48)
     draft_selector.pack(side="left", padx=5)
 
     status_var = tk.StringVar(value="就緒")
@@ -62,8 +68,8 @@ def run_review_window(
     btn_frame = ttk.Frame(root, padding=(10, 6))
     btn_frame.pack(side="bottom", fill="x")
 
-    # 2. 中間採左右可調分欄：左＝SOAP 合併大框，右＝健保雲端病歷 1 年摘要預留區
-    paned = ttk.PanedWindow(root, orient="horizontal")
+    # 2. 視窗靠右停靠，中間採上下可調分欄：上＝SOAP 合併大框，下＝健保雲端病歷 1 年摘要預留區
+    paned = ttk.PanedWindow(root, orient="vertical")
     paned.pack(side="top", fill="both", expand=True, padx=10, pady=4)
 
     editor_frame = ttk.LabelFrame(paned, text="SOAP 合併病歷內容（核准後直接貼入展望大文字框）", padding=8)
@@ -170,10 +176,10 @@ def run_review_window(
                 client.confirm_and_archive_cycle(cycle_id, content_hash, soap=edited_soap)
             else:
                 client.approve(draft_id, content_hash)
-            messagebox.showinfo("核准成功", f"草稿 {draft_id} 已排入 HIS 寫入佇列，即將自動貼入展望 HIS。")
             if initial_draft_id or cycle_id:
                 root.destroy()
                 return
+            messagebox.showinfo("核准成功", f"草稿 {draft_id} 已排入 HIS 寫入佇列，即將自動貼入展望 HIS。")
             _refresh_pending()
         except DraftChangedError:
             messagebox.showwarning("內容已變更", "伺服器端內容已被其他程序或使用者更新，請重新載入！")
