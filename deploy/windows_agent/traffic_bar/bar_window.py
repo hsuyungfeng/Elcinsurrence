@@ -436,11 +436,15 @@ class TrafficBarWindow:
         self._toast_clear_time = time.time() + duration_sec
         self._refresh_view()
 
+    def _current_bar_state(self) -> str:
+        raw = self.controller.bar_state
+        return raw() if callable(raw) else raw
+
     def _on_red_click(self) -> None:
         """按鈕點擊嚴格呼叫 controller，無任何錄音邏輯 (D-31-11)。"""
         allowed, toast_msg = on_press(
             "red",
-            self.controller.bar_state(),
+            self._current_bar_state(),
             pending_action=self.controller.pending_action,
         )
         if not allowed:
@@ -452,7 +456,7 @@ class TrafficBarWindow:
     def _on_green_click(self) -> None:
         allowed, toast_msg = on_press(
             "green",
-            self.controller.bar_state(),
+            self._current_bar_state(),
             pending_action=self.controller.pending_action,
         )
         if not allowed:
@@ -464,7 +468,7 @@ class TrafficBarWindow:
     def _on_yellow_click(self) -> None:
         allowed, toast_msg = on_press(
             "yellow",
-            self.controller.bar_state(),
+            self._current_bar_state(),
             pending_action=self.controller.pending_action,
         )
         if not allowed:
