@@ -474,6 +474,7 @@ def main(
                 store=store,
                 machine_id=settings.machine_id,
                 actor_id="operator",
+                single_soap_box=settings.enable_visual_fallback,
             )
             run_calibration_wizard(
                 wizard,
@@ -505,6 +506,7 @@ def main(
                 store=store,
                 machine_id=settings.machine_id,
                 actor_id="operator",
+                single_soap_box=settings.enable_visual_fallback,
             )
             run_calibration_wizard(
                 wizard,

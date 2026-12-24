@@ -303,6 +303,26 @@ class Win32InputDriver:
                 pass
 
 
+def format_combined_soap(payload: dict) -> str:
+    """Combine S/O/A/P fields into a single multi-line SOAP note for single-box HIS (e.g. Vision)."""
+    soap = payload.get("soap") if isinstance(payload.get("soap"), dict) else {}
+    parts = [
+        ("S", soap.get("s") or soap.get("subjective") or payload.get("soap_s") or ""),
+        ("O", soap.get("o") or soap.get("objective") or payload.get("soap_o") or ""),
+        ("A", soap.get("a") or soap.get("assessment") or payload.get("soap_a") or ""),
+        ("P", soap.get("p") or soap.get("plan") or payload.get("soap_p") or ""),
+    ]
+    blocks = []
+    for label, text in parts:
+        cleaned = str(text).strip()
+        if cleaned:
+            blocks.append(f"{label}:\n{cleaned}")
+    if blocks:
+        return "\n\n".join(blocks)
+    fallback = payload.get("soap_text") or payload.get("text") or ""
+    return str(fallback).strip()
+
+
 def build_win32_visual_fallback(
     server_url: str,
     vlm_base_url: str = "",

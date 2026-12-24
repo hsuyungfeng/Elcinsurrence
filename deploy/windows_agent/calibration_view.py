@@ -214,6 +214,18 @@ def run_calibration_wizard(
         if not item:
             return
 
+        is_single_box = bool(getattr(wizard, "single_soap_box", False)) and item.section == "S"
+        if is_single_box:
+            title_var.set("步驟 (1/1)：展望 HIS 合併 SOAP 大文字框（只需校正一次）")
+            desc_var.set("請先打開展望 HIS 並切到空白／測試病歷，點一下下方按鈕後在 5 秒內點擊最大的 SOAP 文字框。")
+            detected_text.insert("1.0", "模式：單一合併 SOAP 文字框（S/O/A/P 將自動合併成一篇貼入此框）\n診斷碼與處置目前不需校正。")
+            suggested_var.set("點選完成後將直接進入讀寫測試 (PROBE)")
+            btn_confirm.pack_forget()
+            btn_correct.config(text="👆 點我後，5 秒內點擊展望 SOAP 大文字框")
+            btn_correct.pack(side="left", padx=5)
+            btn_skip.pack_forget()
+            return
+
         total_count = len(wizard.items)
         idx = wizard.current_index + 1
         sec_name = SECTION_TITLES.get(item.section, item.section)
@@ -228,6 +240,7 @@ def run_calibration_wizard(
 
         # Reset action buttons
         btn_confirm.pack_forget()
+        btn_correct.config(text="👆 我來點選欄位")
         btn_correct.pack_forget()
         btn_skip.pack_forget()
 

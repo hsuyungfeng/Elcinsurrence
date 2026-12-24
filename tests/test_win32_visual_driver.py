@@ -192,3 +192,56 @@ def test_pick_selector_coord_fallback_when_uia_empty() -> None:
     )
     assert sel == {"mode": "visual_coord", "x": 320, "y": 480}
 
+
+def test_single_soap_box_wizard_completes_in_one_click(tmp_path: Path) -> None:
+    from deploy.windows_agent.calibration_wizard import CalibrationWizard, PROBE_TEXT
+    from elc_audit_engine.his_calibration import CalibrationStore, is_ready
+
+    store = CalibrationStore(base_dir=tmp_path)
+    wizard = CalibrationWizard(
+        vendor_key="vision",
+        app_name="wha.exe",
+        runner_snapshot_fn=lambda _app: [],
+        store=store,
+        machine_id="test-machine-1",
+        actor_id="operator",
+        single_soap_box=True,
+    )
+    wizard.start()
+    assert wizard.current() is not None
+    assert wizard.current().section == "S"
+
+    # 只需點一次大框即可直接進入 is_done
+    wizard.correct({"mode": "visual_coord", "x": 500, "y": 350})
+    assert wizard.is_done is True
+    assert wizard.readback_test(lambda s: s) is True
+    saved_path = wizard.finalize()
+    assert saved_path.exists()
+
+    loaded = store.load("vision", "test-machine-1")
+    assert loaded is not None
+    assert is_ready(loaded) is True
+    s_item = next(it for it in loaded.items if it.section == "S")
+    assert s_item.confirmed == {"mode": "visual_coord", "x": 500, "y": 350, "single_box": True}
+    assert PROBE_TEXT == "CALIBRATION-PROBE"
+
+
+def test_format_combined_soap() -> None:
+    from deploy.windows_agent.win32_visual_driver import format_combined_soap
+
+    text = format_combined_soap({
+        "soap": {
+            "s": "Synthetic cough 3 days",
+            "o": "BT 36.8C",
+            "a": "URI",
+            "p": "Supportive care",
+        }
+    })
+    assert text == (
+        "S:\nSynthetic cough 3 days\n\n"
+        "O:\nBT 36.8C\n\n"
+        "A:\nURI\n\n"
+        "P:\nSupportive care"
+    )
+
+

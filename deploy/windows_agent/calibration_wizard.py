@@ -56,6 +56,7 @@ class CalibrationWizard:
         machine_id: str,
         actor_id: str,
         profiles: Optional[Dict[str, Any]] = None,
+        single_soap_box: bool = False,
     ):
         if not actor_id or not str(actor_id).strip():
             raise ValueError("actor_id must be a non-empty string")
@@ -71,6 +72,7 @@ class CalibrationWizard:
         self.machine_id = machine_id.strip()
         self.actor_id = str(actor_id).strip()
         self.profiles = profiles or DEFAULT_HIS_PROFILES
+        self.single_soap_box = bool(single_soap_box)
 
         self.profile: Optional[CalibrationProfile] = None
         self._current_index: int = 0
@@ -218,11 +220,36 @@ class CalibrationWizard:
         if not new_selector or not isinstance(new_selector, dict):
             raise ValueError("new_selector must be a non-empty dictionary")
 
-        item.confirmed = dict(new_selector)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        sel_copy = dict(new_selector)
+        if self.single_soap_box and item.section == "S":
+            sel_copy["single_box"] = True
+
+        item.confirmed = sel_copy
         item.status = "corrected"
         item.confirmed_by = effective_actor
-        item.confirmed_at = datetime.now(timezone.utc).isoformat()
-        self._current_index += 1
+        item.confirmed_at = now_iso
+
+        if self.single_soap_box and item.section == "S" and self.profile is not None:
+            for other in self.profile.items:
+                if other is item:
+                    continue
+                if other.section in ("O", "A", "P"):
+                    other.confirmed = dict(sel_copy)
+                    other.status = "corrected"
+                    other.confirmed_by = effective_actor
+                    other.confirmed_at = now_iso
+                elif other.kind in ("identity_check", "save_action"):
+                    other.confirmed = {"mode": "visual_deferred"}
+                    other.status = "confirmed"
+                    other.confirmed_by = effective_actor
+                    other.confirmed_at = now_iso
+                else:
+                    other.status = "skipped"
+                    other.confirmed = None
+            self._current_index = len(self.profile.items)
+        else:
+            self._current_index += 1
         return item
 
     def skip(self) -> CalibrationItem:

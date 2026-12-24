@@ -233,6 +233,25 @@ class WindowsAgent:
         )
         return http_status == 200
 
+    def _get_single_box_calibration(self) -> tuple[Optional[tuple[int, int]], bool]:
+        """Return ((x, y), patient_deferred) when calibrated in single-box visual SOAP mode."""
+        if self.calibration_store is None:
+            return None, False
+        prof = self.calibration_store.load(self.config.vendor_key, self.machine_id or "")
+        if prof is None:
+            return None, False
+        coord: Optional[tuple[int, int]] = None
+        patient_deferred = False
+        for it in getattr(prof, "items", []):
+            sel = getattr(it, "confirmed", None)
+            if not isinstance(sel, dict):
+                continue
+            if it.section == "S" and sel.get("mode") == "visual_coord" and sel.get("single_box"):
+                coord = (int(sel["x"]), int(sel["y"]))
+            elif it.section == "PATIENT_ID" and sel.get("mode") == "visual_deferred":
+                patient_deferred = True
+        return coord, patient_deferred
+
     def execute_job(self, job: Dict[str, Any]) -> Dict[str, Any]:
         """Process a single claimed HIS_PUSH job under Observe–Act–Verify loop."""
         job_id = job.get("job_id", "")
@@ -258,37 +277,72 @@ class WindowsAgent:
             self.report_job_status(job_id, "FAILED", failure_reason=reason)
             return {"status": "failed", "job_id": job_id, "reason": reason}
 
-        # 2. Patient match verification (§8.2, fail-closed)
+        single_box_xy, patient_deferred = self._get_single_box_calibration()
+
+        # 2. Patient match verification (§8.2, fail-closed unless explicitly visual_deferred in single-box mode)
         if self.current_patient_getter is None:
-            reason = "patient_check_unavailable"
-            logger.error("current_patient_getter is not configured (fail-closed) for job_id=%s", job_id)
-            self.report_job_status(job_id, "FAILED", failure_reason=reason)
-            return {"status": "failed", "job_id": job_id, "reason": reason}
+            if not (single_box_xy is not None and patient_deferred and self.config.enable_visual_fallback):
+                reason = "patient_check_unavailable"
+                logger.error("current_patient_getter is not configured (fail-closed) for job_id=%s", job_id)
+                self.report_job_status(job_id, "FAILED", failure_reason=reason)
+                return {"status": "failed", "job_id": job_id, "reason": reason}
+            logger.info("Single-box SOAP mode: PATIENT_ID deferred; proceeding with physician-supervised paste.")
+        else:
+            try:
+                active_case_id = self.current_patient_getter()
+            except Exception as exc:
+                reason = "patient_check_unavailable"
+                logger.error("current_patient_getter error for job_id=%s: %s", job_id, type(exc).__name__)
+                self.report_job_status(job_id, "FAILED", failure_reason=reason)
+                return {"status": "failed", "job_id": job_id, "reason": reason}
 
-        try:
-            active_case_id = self.current_patient_getter()
-        except Exception as exc:
-            reason = "patient_check_unavailable"
-            logger.error("current_patient_getter error for job_id=%s: %s", job_id, type(exc).__name__)
-            self.report_job_status(job_id, "FAILED", failure_reason=reason)
-            return {"status": "failed", "job_id": job_id, "reason": reason}
+            if not active_case_id or not str(active_case_id).strip():
+                reason = "patient_check_unavailable"
+                logger.error("Active patient in HIS is empty (fail-closed) for job_id=%s", job_id)
+                self.report_job_status(job_id, "FAILED", failure_reason=reason)
+                return {"status": "failed", "job_id": job_id, "reason": reason}
 
-        if not active_case_id or not str(active_case_id).strip():
-            reason = "patient_check_unavailable"
-            logger.error("Active patient in HIS is empty (fail-closed) for job_id=%s", job_id)
-            self.report_job_status(job_id, "FAILED", failure_reason=reason)
-            return {"status": "failed", "job_id": job_id, "reason": reason}
+            if active_case_id != case_id:
+                reason = "patient_mismatch"
+                logger.error(
+                    "Patient mismatch for job_id=%s! Expected length=%d, active length=%d",
+                    job_id,
+                    len(case_id),
+                    len(active_case_id),
+                )
+                self.report_job_status(job_id, "FAILED", failure_reason=reason)
+                return {"status": "failed", "job_id": job_id, "reason": reason}
 
-        if active_case_id != case_id:
-            reason = "patient_mismatch"
-            logger.error(
-                "Patient mismatch for job_id=%s! Expected length=%d, active length=%d",
-                job_id,
-                len(case_id),
-                len(active_case_id),
+        # 2.5 Single-box combined SOAP direct paste (Vision HIS)
+        if single_box_xy is not None:
+            from deploy.windows_agent.win32_visual_driver import (
+                Win32InputDriver,
+                format_combined_soap,
             )
-            self.report_job_status(job_id, "FAILED", failure_reason=reason)
-            return {"status": "failed", "job_id": job_id, "reason": reason}
+
+            combined_text = format_combined_soap(payload)
+            if not combined_text:
+                self.report_job_status(job_id, "FAILED", failure_reason="empty_soap_payload")
+                return {"status": "failed", "job_id": job_id, "reason": "empty_soap_payload"}
+
+            driver = Win32InputDriver(origin_getter=lambda: (0, 0))
+            try:
+                driver.click_and_paste(single_box_xy[0], single_box_xy[1], combined_text)
+                readback = driver.readback_focused_field()
+            except Exception as exc:
+                reason = f"single_box_paste_error: {type(exc).__name__}"
+                logger.error("Single-box SOAP paste failed for job_id=%s: %s", job_id, reason)
+                self.report_job_status(job_id, "FAILED", failure_reason=reason)
+                return {"status": "failed", "job_id": job_id, "reason": reason}
+
+            if readback.replace("\r\n", "\n").strip() != combined_text.replace("\r\n", "\n").strip():
+                reason = "readback_mismatch"
+                logger.warning("Single-box SOAP readback mismatch for job_id=%s", job_id)
+                self.report_job_status(job_id, "FAILED", failure_reason=reason)
+                return {"status": "failed", "job_id": job_id, "reason": reason}
+
+            self.report_job_status(job_id, "SENT")
+            return {"status": "success", "job_id": job_id, "mode": "single_box_soap"}
 
         def _check_patient_matches() -> bool:
             if self.current_patient_getter is None:
