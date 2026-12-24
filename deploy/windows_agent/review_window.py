@@ -22,6 +22,7 @@ def run_review_window(
     client: ReviewClient,
     poll_seconds: float = 10.0,
     initial_draft_id: Optional[str] = None,
+    cycle_id: Optional[str] = None,
 ) -> None:
     """Launch the Tkinter review window.
 
@@ -144,10 +145,19 @@ def run_review_window(
             return
         draft_id = current_draft["draft_id"]
         content_hash = current_vm["content_hash"]
+        edited_soap = {
+            "s": text_widgets["s"].get("1.0", tk.END).strip(),
+            "o": text_widgets["o"].get("1.0", tk.END).strip(),
+            "a": text_widgets["a"].get("1.0", tk.END).strip(),
+            "p": text_widgets["p"].get("1.0", tk.END).strip(),
+        }
         try:
-            client.approve(draft_id, content_hash)
+            if cycle_id:
+                client.confirm_and_archive_cycle(cycle_id, content_hash, soap=edited_soap)
+            else:
+                client.approve(draft_id, content_hash)
             messagebox.showinfo("核准成功", f"草稿 {draft_id} 已排入 HIS 寫入佇列，即將自動貼入展望 HIS。")
-            if initial_draft_id:
+            if initial_draft_id or cycle_id:
                 root.destroy()
                 return
             _refresh_pending()

@@ -86,6 +86,39 @@ class ReviewClient:
             return []
         return data.get("drafts", [])
 
+    def confirm_and_archive_cycle(
+        self,
+        cycle_id: str,
+        content_hash: str,
+        soap: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Confirm cycle-bound draft (with optional edits) and trigger archive/HIS_PUSH."""
+        import uuid
+
+        confirm_body: Dict[str, Any] = {"content_hash": content_hash}
+        if soap is not None:
+            confirm_body["soap"] = soap
+        status, data = self.http.request(
+            self.base_url,
+            "POST",
+            f"/api/cycles/{urllib.parse.quote(cycle_id)}/confirm",
+            json_body=confirm_body,
+        )
+        if status == 409:
+            raise DraftChangedError(f"Cycle {cycle_id} draft has changed or already confirmed")
+        if status not in (200, 201):
+            raise RuntimeError(f"Cycle confirm failed ({cycle_id}): HTTP {status} {data}")
+
+        arch_status, arch_data = self.http.request(
+            self.base_url,
+            "POST",
+            f"/api/cycles/{urllib.parse.quote(cycle_id)}/archive",
+            json_body={"command_id": uuid.uuid4().hex},
+        )
+        if arch_status not in (200, 201, 202):
+            raise RuntimeError(f"Cycle archive/HIS queue failed ({cycle_id}): HTTP {arch_status} {arch_data}")
+        return {"confirm": data, "archive": arch_data}
+
     def get_cycle_draft_id(self, cycle_id: str) -> Optional[str]:
         """Fetch draft_id bound to a recording cycle."""
         status, data = self.http.request(self.base_url, "GET", f"/api/cycles/{cycle_id}")
