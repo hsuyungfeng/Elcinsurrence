@@ -666,6 +666,8 @@ def _launch_traffic_bar(
             supervisor.start()
     elif sv_exe and Path(sv_exe).exists():
         try:
+            # Phase 31：SoapVoice 需偵測到 ELC_SERVER_URL 才會啟動 18765 本機控制通道
+            os.environ["ELC_SERVER_URL"] = server_url
             supervisor = SoapVoiceSupervisor(exe_path=str(sv_exe))
             supervisor.start()
             logger.info("SoapVoice Supervisor 已啟動並看管：%s", sv_exe)
