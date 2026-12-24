@@ -54,6 +54,7 @@ def test_describe_item_no_curly_brackets():
     item_missing.item_key = "o_field"
     item_missing.detected = None
     item_missing.suggested = None
+    item_missing.confirmed = None
 
     desc2 = describe_item(item_missing)
     assert "{" not in desc2 and "}" not in desc2
