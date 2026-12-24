@@ -348,3 +348,45 @@ def test_archive_does_not_delete_files(phase31_app, phase31_client):  # noqa: F8
 
     assert f1.exists()
     assert f2.exists()
+
+
+def test_his_push_success_auto_archives_archiving_cycle(phase31_app, phase31_client):  # noqa: F811
+    """Test 11: 循環處於 ARCHIVING 時，Agent 回報 HIS_PUSH SUCCESS 應自動收斂為 ARCHIVED，立即允許開下一位病患。"""
+    store = phase31_app.case_store
+    cid, draft, m_id = _setup_confirmed_cycle(phase31_app, phase31_client)
+
+    headers = {"X-API-Key": "valid-key-123"}
+    # 醫師核准後先觸發封存，此時 HIS_PUSH 尚未完成 → 202 his_pending，狀態進入 ARCHIVING
+    arch_resp = phase31_client.post(f"/api/cycles/{cid}/archive", headers=headers)
+    assert arch_resp.status_code == 202
+    assert get_cycle(store, cid)["state"] == "ARCHIVING"
+
+    # 地端 Agent 認領並貼入 HIS 後回報 SUCCESS
+    agent_headers = {"X-API-Key": "agent-key-1"}
+    claim_resp = phase31_client.get(
+        f"/api/bridge/jobs/pending?machine_id={m_id}&sTypeCode=HIS_PUSH",
+        headers=agent_headers,
+    )
+    assert claim_resp.status_code == 200
+    job = claim_resp.get_json()["jobs"][0]
+
+    phase31_client.post(
+        f"/api/bridge/jobs/{job['job_id']}/status",
+        headers=agent_headers,
+        json={"status": "SENDING", "expected_status": "PENDING", "machine_id": m_id},
+    )
+    rep_resp = phase31_client.post(
+        f"/api/bridge/jobs/{job['job_id']}/status",
+        headers=agent_headers,
+        json={"status": "SUCCESS", "machine_id": m_id},
+    )
+    assert rep_resp.status_code == 200
+
+    # 循環應已自動收斂至 ARCHIVED，且同一 machine_id 可立即開啟下一位病患
+    assert get_cycle(store, cid)["state"] == "ARCHIVED"
+    resp_next = phase31_client.post(
+        "/api/cycles",
+        headers=headers,
+        json={"command_id": uuid.uuid4().hex, "machine_id": m_id},
+    )
+    assert resp_next.status_code == 201

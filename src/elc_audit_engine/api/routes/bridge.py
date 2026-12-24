@@ -133,7 +133,28 @@ def report_bridge_job_status(job_id: str):
     except BridgeValidationError as exc:
         raise ApiError(str(exc), status=422)
 
+    if draft_id and new_status == "SUCCESS":
+        _auto_finalize_archiving_cycle(case_store(), draft_id, actor=caller_id())
+
     return jsonify({"status": "success", "job": job})
+
+
+def _auto_finalize_archiving_cycle(store, draft_id: str, actor: str | None = None) -> None:
+    """HIS_PUSH 成功回報後，若所屬錄音循環正處於 ARCHIVING，自動收斂至 ARCHIVED 讓診間可立即開下一位病患。"""
+    try:
+        with store._connect() as conn:  # noqa: SLF001
+            row = conn.execute(
+                "SELECT cycle_id FROM recording_cycles WHERE draft_id = ? AND state = 'ARCHIVING' LIMIT 1",
+                (draft_id,),
+            ).fetchone()
+        if not row:
+            return
+        from elc_audit_engine.cycles.archive import archive_cycle
+
+        code, body = archive_cycle(store, cycle_id=str(row["cycle_id"]), actor=actor)
+        logger.info("Auto-archived cycle_id=%s after HIS_PUSH SUCCESS: code=%s body=%s", row["cycle_id"], code, body)
+    except Exception as exc:
+        logger.warning("Auto-archive after HIS_PUSH SUCCESS skipped for draft_id=%s: %s", draft_id, type(exc).__name__)
 
 
 def _sync_draft_before_report(store, draft_id: str, new_status: str, data: dict) -> None:
