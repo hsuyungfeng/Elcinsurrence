@@ -23,6 +23,7 @@ def run_review_window(
     poll_seconds: float = 10.0,
     initial_draft_id: Optional[str] = None,
     cycle_id: Optional[str] = None,
+    cloud_summary_text: Optional[str] = None,
 ) -> None:
     """Launch the Tkinter review window.
 
@@ -33,8 +34,8 @@ def run_review_window(
 
     root = tk.Tk()
     root.title("Elcinsurrence - SOAP 審核視窗")
-    root.geometry("760x620")
-    root.minsize(640, 480)
+    root.geometry("920x560")
+    root.minsize(720, 440)
     from deploy.windows_agent.window_utils import keep_on_top
     from deploy.windows_agent.win32_visual_driver import (
         format_combined_soap,
@@ -46,18 +47,26 @@ def run_review_window(
     current_draft: Optional[dict] = None
     current_vm: Optional[dict] = None
 
-    # Top Frame: Pending list
-    top_frame = ttk.LabelFrame(root, text="待審病歷", padding=8)
-    top_frame.pack(fill="x", padx=10, pady=(8, 4))
+    # 1. 先 pack 頂部列與底部按鈕列，確保按鈕永遠固定顯示不被中間編輯區擠掉
+    top_frame = ttk.LabelFrame(root, text="待審病歷", padding=6)
+    top_frame.pack(side="top", fill="x", padx=10, pady=(6, 4))
 
     list_var = tk.StringVar()
-    draft_selector = ttk.Combobox(top_frame, textvariable=list_var, state="readonly", width=60)
+    draft_selector = ttk.Combobox(top_frame, textvariable=list_var, state="readonly", width=55)
     draft_selector.pack(side="left", padx=5)
 
-    # Main single-box SOAP editor (合併單一大框，清爽無側欄)
-    editor_frame = ttk.LabelFrame(root, text="SOAP 合併病歷內容（核准後將直接貼入展望大文字框）", padding=10)
-    editor_frame.pack(fill="both", expand=True, padx=10, pady=6)
+    status_var = tk.StringVar(value="就緒")
+    status_bar = ttk.Label(root, textvariable=status_var, relief="sunken", anchor="w", padding=4)
+    status_bar.pack(side="bottom", fill="x")
 
+    btn_frame = ttk.Frame(root, padding=(10, 6))
+    btn_frame.pack(side="bottom", fill="x")
+
+    # 2. 中間採左右可調分欄：左＝SOAP 合併大框，右＝健保雲端病歷 1 年摘要預留區
+    paned = ttk.PanedWindow(root, orient="horizontal")
+    paned.pack(side="top", fill="both", expand=True, padx=10, pady=4)
+
+    editor_frame = ttk.LabelFrame(paned, text="SOAP 合併病歷內容（核准後直接貼入展望大文字框）", padding=8)
     scroll_y = ttk.Scrollbar(editor_frame, orient="vertical")
     scroll_y.pack(side="right", fill="y")
 
@@ -71,14 +80,36 @@ def run_review_window(
     )
     soap_text.pack(side="left", fill="both", expand=True)
     scroll_y.config(command=soap_text.yview)
+    paned.add(editor_frame, weight=3)
 
-    # Status & Action Buttons
-    status_var = tk.StringVar(value="就緒")
-    status_bar = ttk.Label(root, textvariable=status_var, relief="sunken", anchor="w", padding=5)
-    status_bar.pack(side="bottom", fill="x")
+    cloud_frame = ttk.LabelFrame(paned, text="健保雲端病歷 1 年摘要（預留區）", padding=8)
+    cloud_scroll = ttk.Scrollbar(cloud_frame, orient="vertical")
+    cloud_scroll.pack(side="right", fill="y")
 
-    btn_frame = ttk.Frame(root, padding=10)
-    btn_frame.pack(side="bottom", fill="x", padx=10)
+    cloud_text = tk.Text(
+        cloud_frame,
+        wrap="word",
+        font=("Microsoft JhengHei UI", 10),
+        bg="#f5f7fa",
+        fg="#334155",
+        yscrollcommand=cloud_scroll.set,
+        padx=8,
+        pady=8,
+    )
+    cloud_text.pack(side="left", fill="both", expand=True)
+    cloud_scroll.config(command=cloud_text.yview)
+    default_cloud_placeholder = (
+        "【雲端病歷 1 年疾病 Summary 預留區】\n\n"
+        "待串接健保 VPN 雲端藥歷 2.0 擴充套件與本機 Agent 摘要 API 後，\n"
+        "看診核對（姓名／身分證／生日三取二）命中時將自動顯示：\n\n"
+        "• 近一年主要慢性病與就醫脈絡\n"
+        "• 關鍵異常檢驗趨勢（HbA1c、eGFR、LDL 等）\n"
+        "• 跨院用藥重點與重複用藥提醒\n\n"
+        "（此區僅供醫師參考，不會混入貼往展望 HIS 的 SOAP 文字）"
+    )
+    cloud_text.insert("1.0", cloud_summary_text or default_cloud_placeholder)
+    cloud_text.config(state="disabled")
+    paned.add(cloud_frame, weight=2)
 
     def _load_draft_into_ui(draft_id: str):
         nonlocal current_draft, current_vm
