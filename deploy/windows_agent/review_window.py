@@ -33,9 +33,13 @@ def run_review_window(
 
     root = tk.Tk()
     root.title("Elcinsurrence - SOAP 審核視窗")
-    root.geometry("960x680")
-    root.minsize(800, 600)
+    root.geometry("760x620")
+    root.minsize(640, 480)
     from deploy.windows_agent.window_utils import keep_on_top
+    from deploy.windows_agent.win32_visual_driver import (
+        format_combined_soap,
+        parse_combined_soap,
+    )
 
     keep_on_top(root)
 
@@ -43,35 +47,30 @@ def run_review_window(
     current_vm: Optional[dict] = None
 
     # Top Frame: Pending list
-    top_frame = ttk.LabelFrame(root, text="待審清單", padding=10)
-    top_frame.pack(fill="x", padx=10, pady=5)
+    top_frame = ttk.LabelFrame(root, text="待審病歷", padding=8)
+    top_frame.pack(fill="x", padx=10, pady=(8, 4))
 
     list_var = tk.StringVar()
     draft_selector = ttk.Combobox(top_frame, textvariable=list_var, state="readonly", width=60)
     draft_selector.pack(side="left", padx=5)
 
-    # Main split: Left editors, Right advisory
-    main_frame = ttk.Frame(root, padding=10)
-    main_frame.pack(fill="both", expand=True, padx=10, pady=5)
+    # Main single-box SOAP editor (合併單一大框，清爽無側欄)
+    editor_frame = ttk.LabelFrame(root, text="SOAP 合併病歷內容（核准後將直接貼入展望大文字框）", padding=10)
+    editor_frame.pack(fill="both", expand=True, padx=10, pady=6)
 
-    editor_frame = ttk.LabelFrame(main_frame, text="SOAP 內容編輯（S/O/A/P）", padding=10)
-    editor_frame.pack(side="left", fill="both", expand=True, padx=5)
+    scroll_y = ttk.Scrollbar(editor_frame, orient="vertical")
+    scroll_y.pack(side="right", fill="y")
 
-    text_widgets: dict[str, tk.Text] = {}
-    for key, label in [("s", "S (主訴)"), ("o", "O (客觀檢查)"), ("a", "A (評估與診斷)"), ("p", "P (計畫與處置)")]:
-        lbl = ttk.Label(editor_frame, text=label, font=("Helvetica", 10, "bold"))
-        lbl.pack(anchor="w", pady=(4, 1))
-        txt = tk.Text(editor_frame, height=5, wrap="word", font=("Consolas", 10))
-        txt.pack(fill="both", expand=True, pady=(0, 4))
-        text_widgets[key] = txt
-
-    # Right Frame: Advisory (D-30-12, Read-only suggestions)
-    advisory_frame = ttk.LabelFrame(main_frame, text="醫令與診斷建議 (僅供參考，不自動寫入)", padding=10)
-    advisory_frame.pack(side="right", fill="both", padx=5)
-    advisory_frame.config(width=300)
-
-    advisory_text = tk.Text(advisory_frame, width=32, wrap="word", state="disabled", bg="#f4f4f4")
-    advisory_text.pack(fill="both", expand=True)
+    soap_text = tk.Text(
+        editor_frame,
+        wrap="word",
+        font=("Microsoft JhengHei UI", 11),
+        yscrollcommand=scroll_y.set,
+        padx=8,
+        pady=8,
+    )
+    soap_text.pack(side="left", fill="both", expand=True)
+    scroll_y.config(command=soap_text.yview)
 
     # Status & Action Buttons
     status_var = tk.StringVar(value="就緒")
@@ -88,29 +87,18 @@ def run_review_window(
             current_draft = draft_data
             current_vm = build_review_view_model(draft_data)
 
-            for k in ("s", "o", "a", "p"):
-                text_widgets[k].delete("1.0", tk.END)
-                val = current_vm["editors"][k]["value"]
-                text_widgets[k].insert("1.0", val)
-
-            # Update advisory text
-            advisory_text.config(state="normal")
-            advisory_text.delete("1.0", tk.END)
-
-            adv = current_vm["advisory"]
-            advisory_text.insert(tk.END, "【ICD-10 診斷建議】\n")
-            for item in adv["icd10"]["items"]:
-                advisory_text.insert(tk.END, f"• {item}\n")
-
-            advisory_text.insert(tk.END, "\n【處置/醫令建議】\n")
-            for item in adv["order"]["items"]:
-                advisory_text.insert(tk.END, f"• {item}\n")
-
-            advisory_text.insert(tk.END, "\n【用藥建議】\n")
-            for item in adv["med"]["items"]:
-                advisory_text.insert(tk.END, f"• {item}\n")
-
-            advisory_text.config(state="disabled")
+            combined = format_combined_soap(
+                {
+                    "soap": {
+                        "s": current_vm["editors"]["s"]["value"],
+                        "o": current_vm["editors"]["o"]["value"],
+                        "a": current_vm["editors"]["a"]["value"],
+                        "p": current_vm["editors"]["p"]["value"],
+                    }
+                }
+            )
+            soap_text.delete("1.0", tk.END)
+            soap_text.insert("1.0", combined)
             status_var.set(f"已載入草稿：{draft_id} (版本 v{current_vm['version']})")
         except Exception as exc:
             messagebox.showerror("載入失敗", f"無法載入草稿內容：{exc}")
@@ -145,12 +133,7 @@ def run_review_window(
             return
         draft_id = current_draft["draft_id"]
         content_hash = current_vm["content_hash"]
-        edited_soap = {
-            "s": text_widgets["s"].get("1.0", tk.END).strip(),
-            "o": text_widgets["o"].get("1.0", tk.END).strip(),
-            "a": text_widgets["a"].get("1.0", tk.END).strip(),
-            "p": text_widgets["p"].get("1.0", tk.END).strip(),
-        }
+        edited_soap = parse_combined_soap(soap_text.get("1.0", tk.END))
         try:
             if cycle_id:
                 client.confirm_and_archive_cycle(cycle_id, content_hash, soap=edited_soap)
@@ -172,12 +155,7 @@ def run_review_window(
             return
         draft_id = current_draft["draft_id"]
         base_hash = current_vm["content_hash"]
-        new_soap = {
-            "s": text_widgets["s"].get("1.0", tk.END).strip(),
-            "o": text_widgets["o"].get("1.0", tk.END).strip(),
-            "a": text_widgets["a"].get("1.0", tk.END).strip(),
-            "p": text_widgets["p"].get("1.0", tk.END).strip(),
-        }
+        new_soap = parse_combined_soap(soap_text.get("1.0", tk.END))
         try:
             res = client.edit(draft_id, new_soap, base_hash)
             messagebox.showinfo("儲存成功", f"草稿已更新至版本 v{res.get('version', 2)}")
@@ -195,21 +173,25 @@ def run_review_window(
         try:
             client.reject(draft_id, reason_code="PHYSICIAN_REJECT", reason_text="醫師手動退回")
             messagebox.showinfo("退回成功", f"草稿 {draft_id} 已退回。")
+            if initial_draft_id or cycle_id:
+                root.destroy()
+                return
             _refresh_pending()
         except Exception as exc:
             messagebox.showerror("退回失敗", str(exc))
 
-    btn_approve = ttk.Button(btn_frame, text="✅ 核准並排入 HIS", command=_on_approve)
+    btn_approve = ttk.Button(btn_frame, text="✅ 核准並貼入展望 HIS", command=_on_approve)
     btn_approve.pack(side="right", padx=5)
 
-    btn_edit = ttk.Button(btn_frame, text="💾 儲存修改內容", command=_on_edit)
+    btn_edit = ttk.Button(btn_frame, text="💾 儲存修改", command=_on_edit)
     btn_edit.pack(side="right", padx=5)
 
     btn_reject = ttk.Button(btn_frame, text="❌ 退回草稿", command=_on_reject)
     btn_reject.pack(side="left", padx=5)
 
-    btn_refresh = ttk.Button(btn_frame, text="🔄 立即重整", command=_refresh_pending)
-    btn_refresh.pack(side="left", padx=5)
+    if not initial_draft_id:
+        btn_refresh = ttk.Button(btn_frame, text="🔄 立即重整", command=_refresh_pending)
+        btn_refresh.pack(side="left", padx=5)
 
     if initial_draft_id:
         _load_draft_into_ui(initial_draft_id)

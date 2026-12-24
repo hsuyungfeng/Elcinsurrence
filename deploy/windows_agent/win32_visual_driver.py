@@ -345,6 +345,33 @@ def format_combined_soap(payload: dict) -> str:
     return str(fallback).strip()
 
 
+def parse_combined_soap(text: str) -> dict[str, str]:
+    """Parse single-box combined SOAP text back into {s, o, a, p} sections for backend persistence."""
+    import re
+
+    cleaned = (text or "").replace("\r\n", "\n").strip()
+    if not cleaned:
+        return {"s": "", "o": "", "a": "", "p": ""}
+
+    sections: dict[str, list[str]] = {"s": [], "o": [], "a": [], "p": []}
+    current_key: Optional[str] = None
+    header_re = re.compile(r"^\s*([SOAPsoap])\s*[:：]\s*(.*)$")
+
+    for line in cleaned.split("\n"):
+        m = header_re.match(line)
+        if m:
+            current_key = m.group(1).lower()
+            rest = m.group(2).strip()
+            if rest:
+                sections[current_key].append(rest)
+        else:
+            if current_key is None:
+                current_key = "s"
+            sections[current_key].append(line)
+
+    return {k: "\n".join(v).strip() for k, v in sections.items()}
+
+
 def build_win32_visual_fallback(
     server_url: str,
     vlm_base_url: str = "",

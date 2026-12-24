@@ -244,4 +244,15 @@ def test_format_combined_soap() -> None:
         "P:\nSupportive care"
     )
 
+    from deploy.windows_agent.win32_visual_driver import parse_combined_soap
+
+    parsed = parse_combined_soap(text)
+    assert parsed == {
+        "s": "Synthetic cough 3 days",
+        "o": "BT 36.8C",
+        "a": "URI",
+        "p": "Supportive care",
+    }
+    assert parse_combined_soap("Free-form single paragraph note")["s"] == "Free-form single paragraph note"
+
 
