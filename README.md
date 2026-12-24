@@ -145,6 +145,20 @@
   - **夜間本地 LLM 整併**：`deploy/elc-archive-consolidate.timer`（每日 01:30，於 02:30 加密備份前執行）將同日跨醫師／多版本整併為全日全人定稿（呼叫本機小模型歸納，離線自動降級純規則）。
   - **全自動零點擊介面與雲端推送**：Tab 5（[`static/js/clinical_brain.js`](static/js/clinical_brain.js)）改為全自動唯讀即時看板（移除手動按鈕、不顯示 raw `.md`）；Windows 懸浮視窗分析完成自動跳出預覽、換病人自動關閉；SoapVoice（`POST /api/cycles`＋`cycles/pipeline.py`）自動帶入病患識別碼並串接分析；分析歸檔後自動背景推送至 Doctor Toolbox 雲端／API（`ELC_DOCTOR_TOOLBOX_ARCHIVE_URL`，離線寫入 `_toolbox_outbox.jsonl` 自動補送），同源 `/toolbox` 亦自動跟隨最新完成循環。
 
+### 10. Windows 展望 HIS 單框合併 SOAP、Tier 2.5 視覺補救與實機錄音回寫閉環 (2026-12-24 實機驗證)
+- **Tier 2.5 FlashCUA 輕量視覺補救引擎（opt-in，預設關閉）**：
+  - 模組：[`src/elc_audit_engine/visual_fallback/`](src/elc_audit_engine/visual_fallback/)（`ril_parser.py`、`safety_gate.py`、`vlm_client.py`、`handler.py`）＋ [`deploy/windows_agent/win32_visual_driver.py`](deploy/windows_agent/win32_visual_driver.py)。
+  - 零新增第三方依賴（純 Python 標準庫 `urllib`/`ctypes` ＋ 既有 `Pillow`），截圖全程在記憶體 `io.BytesIO` 處理不落檔（Zero PHI），具備五道安全閘門（§8.2 病患重驗 → VLM 定位 → SafetyGate → 點擊貼上 → §8.4 回讀驗證，任一步失敗 fail-closed 降級 Tier 3）。
+  - 接線至本機 `Qwen4-35B-A3B-UD-Q4_K_XL`（Port `8080`，0–1000 歸一化座標空間，`repeat_penalty=1.08`，`enable_thinking=False`），合成表單與跨區網 Windows 10 實測均達 **100% 命中（平均誤差 ≤ 1 px、延遲 0.43–1.23 s）**。
+- **展望 HIS（`wha.exe`）單一合併 SOAP 大文字框與 ANSI/Big5 無亂碼貼入**：
+  - 校正精靈支援 `single_soap_box=True`（步驟 1/1 一次點選展望最大格 SOAP 文字框，自動隱藏置頂視窗執行 `CALIBRATION-PROBE` 讀寫驗證並存檔，免 `agent-desktop.exe`）。
+  - 寫入時以 `format_combined_soap()` 合併 S/O/A/P 為單篇病歷，剪貼簿同時寫入 `CF_UNICODETEXT` ＋ `CF_TEXT (CP950 / Big5)` ＋ `CF_LOCALE (zh-TW 0x0404)` 並轉為 Windows `\r\n`，徹底消除展望 HIS 繁體中文亂碼。
+  - 修正 64-bit Windows `ctypes` 指標型別（`GlobalAlloc`/`GlobalLock`/`GetClipboardData`/`OpenProcess`）與 `load_settings()` 自動落盤固定 `machine_id`，重開不再重複要求校正。
+- **Windows 10 端到端完整閉環實機通過**：
+  - `ElcAgent.exe` 自動背景託管 `SoapVoice\SoapVoice.exe`（自動注入 `ELC_SERVER_URL` 啟動本機 `18765` 控制通道，並隱藏舊獨立視窗）。
+  - 審核視窗自動載入當次錄音循環綁定之 `draft_id`，點擊「✅ 核准並排入 HIS」透過 `/api/cycles/<cycle_id>/confirm` ＋ `/archive` 排入 `HIS_PUSH` 並自動關閉視窗，由 `ElcAgent` 自動貼入展望大文字框並完成 §8.4 讀回驗證。
+  - Ubuntu 伺服器端 `deploy/gunicorn.conf.py` 預設關閉 `max_requests` 自動強殺（避免 SSE 長連線造成 30 秒瞬斷），並以 `uv sync --extra asr-sherpa` 啟用離線 SenseVoice 轉錄。
+
 ---
 
 ## 👥 Herdr 多 Agent 協同分工體系 (Herdr Agent Team)

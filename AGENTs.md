@@ -121,14 +121,26 @@ Applies to `deploy/windows_agent/mock_his/`. These were learned the hard way on 
 5. **`--test-vendor` is for demo-data test VMs only.** Never ship it in a handoff bundle, and never run it against a real HIS.
 6. **Handoff bundles** must not contain `JHISX/`, `*.mdb`, or any patient-related data. Keep the SHA-256 in the operator guide in sync with the zip.
 
+## 5c. Windows Vision HIS & Visual Fallback Invariants (2026-12-24 Live Verified)
+
+Applies to `src/elc_audit_engine/visual_fallback/`, `deploy/windows_agent/`, and `SoapVoice/client/`:
+
+1. **Opt-in Tier 2.5 Visual Fallback**: Controlled by `enable_visual_fallback` in `%LOCALAPPDATA%\ElcAgent\config.json` (default `false`). Zero new pip dependencies (stdlib `urllib`/`ctypes` + `Pillow`). Screenshots stay strictly in `io.BytesIO` (Zero PHI); `vlm_client.py` uses `coord_space=(1000, 1000)`, `repeat_penalty=1.08`, and `chat_template_kwargs={"enable_thinking": False}`.
+2. **64-bit Win32 `ctypes` Pointer Safety**: Always declare explicit 64-bit `argtypes`/`restype` (`ctypes.c_void_p` / `ctypes.c_size_t`) for `GlobalAlloc`, `GlobalLock`, `GetClipboardData`, `SetClipboardData`, `OpenProcess`, `CloseHandle`, and `GetModuleBaseNameW` — default 32-bit `c_int` truncates 64-bit handles and triggers access violations on Windows 10 x64.
+3. **Vision HIS (`wha.exe`) ANSI/Big5 Clipboard**: `_set_clipboard()` MUST write all three formats (`CF_UNICODETEXT`, `CF_TEXT` encoded as `cp950`, and `CF_LOCALE` `0x0404` zh-TW) with `\r\n` newlines so legacy non-Unicode HIS controls paste Traditional Chinese without mojibake.
+4. **Single-Box Calibration & Persistent `machine_id`**: `load_settings()` persists auto-generated `machine_id` back to `config.json` so calibration files stay bound across restarts. Single-box mode (`single_soap_box=True`) calibrates the main SOAP textarea in one click, hides the topmost wizard during `CALIBRATION-PROBE`, and combines S/O/A/P via `format_combined_soap()`.
+5. **Cycle-Bound Drafts & Windows `os.fsync`**: Cycle-bound drafts MUST be confirmed via `POST /api/cycles/<cycle_id>/confirm` + `/archive` (never `/api/soap/drafts/<id>/approve`, which returns `409`). On Windows, `os.fsync()` on read-only `"rb"` handles raises `Errno 9 Bad file descriptor` — always open `"r+b"` (see `SoapVoice/client/audio_recorder.py:_fsync_file`).
+6. **SoapVoice Managed Launch**: `main.py` sets `os.environ["ELC_SERVER_URL"] = server_url` before launching `SoapVoiceSupervisor` (no `port=` kwarg) so `SoapVoice.exe` starts its `127.0.0.1:18765` control server and withdraws its standalone GUI window.
+
 ## 6. Deployment & Service Stability (systemd)
 
 The production server is a **systemd user service** (not a manual terminal process).
 
 | Item | Value |
 | :--- | :--- |
-| Service | `elc-audit-engine.service` (gunicorn 26.2.0, `server:app`, 1 worker × 8 threads) |
-| Local LLM | `elc-llama-server.service` (`llama serve`, Gemma 4 E4B `Q4_K_M` + `mmproj-BF16`, `127.0.0.1:8080`, `--ctx-size 131072 --kv-unified --offline -ngl 99`) |
+| Service | `elc-audit-engine.service` (gunicorn 26.2.0, `server:app`, 1 worker × 8 threads, `max_requests=0` default for SSE stability) |
+| Local LLM | `llama-serverqwen4.service` (`Qwen4-35B-A3B-UD-Q4_K_XL` + `mmproj-F16.gguf`, `0.0.0.0:8080`, Dual RTX 2080 Ti 22GB @ 220W limit) |
+| Local ASR | `sherpa-onnx` SenseVoice int8 (`uv sync --extra asr-sherpa`, models under `~/.cache/elc-sherpa/`) |
 | Restart | `Restart=always`, `RestartSec=3`; start-limit 10 failures / 300 s |
 | Crash record | `logs/crash.log` (written on every stop: `result`, `exit_code`, `exit_status`) |
 | Logs | `logs/access.log`, `logs/error.log` (gunicorn + Python tracebacks), `logs/healthcheck.log` |
