@@ -132,7 +132,8 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
     try:
         raw_text = target_path.read_text(encoding="utf-8")
         data = json.loads(raw_text)
-        return AgentSettings(
+        had_machine_id = bool(data.get("machine_id"))
+        settings = AgentSettings(
             last_server_url=data.get("last_server_url"),
             vendor_key=data.get("vendor_key", "vision"),
             app_name=data.get("app_name", "VisionHIS.exe"),
@@ -153,6 +154,13 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
             vlm_model=data.get("vlm_model", "Qwen4-35B-A3B-UD-Q4_K_XL"),
             dpi_scale=float(data.get("dpi_scale", 0.0)),
         )
+        # 若既有設定檔缺少 machine_id，立即落盤固定，避免每次啟動重產 UUID 導致校正檔失效
+        if not had_machine_id:
+            try:
+                save_settings(target_path, settings)
+            except Exception as exc:
+                logger.warning("Failed to persist generated machine_id: %s", exc)
+        return settings
     except Exception as exc:
         logger.warning(
             "Failed to load settings from %s, falling back to defaults: %s",
