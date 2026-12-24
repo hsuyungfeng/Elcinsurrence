@@ -86,6 +86,16 @@ class ReviewClient:
             return []
         return data.get("drafts", [])
 
+    def get_cycle_draft_id(self, cycle_id: str) -> Optional[str]:
+        """Fetch draft_id bound to a recording cycle."""
+        status, data = self.http.request(self.base_url, "GET", f"/api/cycles/{cycle_id}")
+        if status != 200:
+            logger.warning("Failed to fetch cycle %s: HTTP %d", cycle_id, status)
+            return None
+        cyc = data.get("cycle") or data
+        draft_id = cyc.get("draft_id")
+        return str(draft_id) if draft_id else None
+
     def get_draft(self, draft_id: str) -> Dict[str, Any]:
         """Fetch draft details."""
         status, data = self.http.request(self.base_url, "GET", f"/api/soap/drafts/{draft_id}")

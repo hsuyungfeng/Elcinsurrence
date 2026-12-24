@@ -18,7 +18,11 @@ from deploy.windows_agent.review_client import (
 logger = logging.getLogger("windows_agent.review_window")
 
 
-def run_review_window(client: ReviewClient, poll_seconds: float = 10.0) -> None:
+def run_review_window(
+    client: ReviewClient,
+    poll_seconds: float = 10.0,
+    initial_draft_id: Optional[str] = None,
+) -> None:
     """Launch the Tkinter review window.
 
     Tkinter is imported inside this function to allow Linux headless import.
@@ -142,7 +146,10 @@ def run_review_window(client: ReviewClient, poll_seconds: float = 10.0) -> None:
         content_hash = current_vm["content_hash"]
         try:
             client.approve(draft_id, content_hash)
-            messagebox.showinfo("核准成功", f"草稿 {draft_id} 已排入 HIS 寫入佇列。")
+            messagebox.showinfo("核准成功", f"草稿 {draft_id} 已排入 HIS 寫入佇列，即將自動貼入展望 HIS。")
+            if initial_draft_id:
+                root.destroy()
+                return
             _refresh_pending()
         except DraftChangedError:
             messagebox.showwarning("內容已變更", "伺服器端內容已被其他程序或使用者更新，請重新載入！")
@@ -194,5 +201,10 @@ def run_review_window(client: ReviewClient, poll_seconds: float = 10.0) -> None:
     btn_refresh = ttk.Button(btn_frame, text="🔄 立即重整", command=_refresh_pending)
     btn_refresh.pack(side="left", padx=5)
 
-    _refresh_pending()
+    if initial_draft_id:
+        _load_draft_into_ui(initial_draft_id)
+        draft_selector["values"] = [f"{initial_draft_id} (本次錄音)"]
+        draft_selector.current(0)
+    else:
+        _refresh_pending()
     root.mainloop()

@@ -684,7 +684,8 @@ def _launch_traffic_bar(
 
         try:
             client = ReviewClient(base_url=server_url, machine_id=settings.machine_id)
-            run_review_window(client)
+            draft_id = client.get_cycle_draft_id(cycle_id) if cycle_id else None
+            run_review_window(client, initial_draft_id=draft_id)
         except Exception as exc:
             logger.error("開啟 SOAP 確認視窗失敗（循環 %s）：%s", cycle_id, exc)
 
