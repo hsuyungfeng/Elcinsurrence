@@ -105,12 +105,14 @@ class VisualVLMClient:
         model: str = "Qwen4-35B-A3B-UD-Q4_K_XL",
         timeout: float = 15.0,
         target_size: Tuple[int, int] = DEFAULT_TARGET_SIZE,
+        coord_space: Tuple[int, int] = (1000, 1000),
         transport: Optional[Callable[[Dict[str, Any]], List[str]]] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
         self.target_size = target_size
+        self.coord_space = coord_space
         self._transport = transport
 
     def build_payload(
@@ -171,7 +173,9 @@ class VisualVLMClient:
     ) -> VLMResponse:
         data_url, orig_size = resize_image_in_memory(image_bytes, self.target_size)
         prompt = (
-            f"Locate the input field labeled '{target_label}' in this {self.target_size[0]}x{self.target_size[1]} screenshot. "
+            f"Locate the center of the input box or button labeled '{target_label}' in this screenshot "
+            "(click inside the input box itself, not on its left-side label text). "
+            f"Use {self.coord_space[0]}x{self.coord_space[1]} normalized coordinates (0-{self.coord_space[0]}). "
             "Respond strictly with RIL tokens: «click!x,y»«done»"
         )
         payload = self.build_payload(data_url=data_url, prompt=prompt, history=history)
@@ -212,5 +216,5 @@ class VisualVLMClient:
             ttft_ms=ttft_ms if ttft_ms is not None else total_ms,
             total_ms=total_ms,
             orig_size=orig_size,
-            model_size=self.target_size,
+            model_size=self.coord_space,
         )

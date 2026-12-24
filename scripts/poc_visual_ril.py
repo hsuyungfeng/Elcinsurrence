@@ -72,13 +72,14 @@ def _check_gpu_safety() -> bool:
     return True
 
 
-def _make_mock_transport(center: Tuple[int, int]):
-    cx, cy = center
+def _make_mock_transport(center: Tuple[int, int], width: int = 1280, height: int = 736):
+    nx = int(round(center[0] * 1000 / width))
+    ny = int(round(center[1] * 1000 / height))
 
     def transport(_payload: Dict) -> List[str]:
         return [
-            f'data: {json.dumps({"choices": [{"delta": {"content": f"«click!{cx}"}}]})}',
-            f'data: {json.dumps({"choices": [{"delta": {"content": f",{cy}»«done»"}}]})}',
+            f'data: {json.dumps({"choices": [{"delta": {"content": f"«click!{nx}"}}]})}',
+            f'data: {json.dumps({"choices": [{"delta": {"content": f",{ny}»«done»"}}]})}',
             "data: [DONE]",
         ]
 
