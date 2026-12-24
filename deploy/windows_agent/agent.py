@@ -345,10 +345,12 @@ class WindowsAgent:
                     len(norm_expected),
                     len(norm_readback),
                 )
-                self.report_job_status(job_id, "FAILED", failure_reason=reason)
-                return {"status": "failed", "job_id": job_id, "reason": reason}
+                # WR-09：寫入已執行，回報 NEEDS_REVIEW（終態）避免重複貼入
+                self.report_job_status(job_id, "NEEDS_REVIEW", failure_reason=reason)
+                return {"status": "needs_review", "job_id": job_id, "reason": reason}
 
-            self.report_job_status(job_id, "SENT")
+            self.report_job_status(job_id, "SUCCESS")
+            logger.info("Successfully pushed single-box SOAP job_id=%s", job_id)
             return {"status": "success", "job_id": job_id, "mode": "single_box_soap"}
 
         def _check_patient_matches() -> bool:
