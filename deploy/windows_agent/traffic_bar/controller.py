@@ -412,6 +412,31 @@ class BarController:
                         self.open_confirm_window(notify_cid)
                     except Exception as exc:
                         logger.error("呼叫 open_confirm_window 失敗: %s", exc)
+        elif self.current_cycle and self.current_cycle.get("cycle_id"):
+            # 3.5. 外部流程（例如審核視窗直接核准並寫入 HIS）可能已推進或封存循環，
+            # 心跳在無待審草稿時 notify 為 None，須向伺服器同步當前循環狀態以免快捷列永遠卡住。
+            cid = self.current_cycle["cycle_id"]
+            try:
+                refreshed = self.server_client.get_cycle(cid)
+                if isinstance(refreshed, dict) and refreshed.get("state"):
+                    r_state = refreshed.get("state")
+                    if r_state in ("ARCHIVED", "ABANDONED"):
+                        self.current_cycle = None
+                        self.pending_action = None
+                        if r_state == "ARCHIVED":
+                            self.last_toast = "已完成寫入，待命中"
+                        try:
+                            self.sv_client.archived(cid)
+                        except Exception:
+                            self.pending_archived_ack.add(cid)
+                    else:
+                        self.current_cycle = refreshed
+            except ServerRejected as exc:
+                if exc.status == 404:
+                    self.current_cycle = None
+                    self.pending_action = None
+            except Exception:
+                pass
 
         # 4. 自動重試 archive
         should_retry_archive = (

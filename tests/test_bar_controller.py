@@ -426,6 +426,43 @@ def test_draft_unusable_notification(test_setup):
     open_confirm.assert_called_once_with(cid)
 
 
+def test_external_review_archive_resets_bar_to_idle(test_setup):
+    """Test 11: 審核視窗外部核准寫入並由伺服器自動封存為 ARCHIVED 後，tick_server 須自動將快捷列歸零回 IDLE 以利錄製第二位病患。"""
+    ctrl, sv, server, open_confirm, _ = test_setup
+
+    # 1. 第一位病患錄音結束 → AWAITING_DRAFT → 收到 AWAITING_CONFIRM
+    assert ctrl.on_red() is True
+    cid1 = ctrl.current_cycle["cycle_id"]
+    assert ctrl.on_green() is True
+    sv.current_state = "IDLE"
+    ctrl.tick_soapvoice()
+
+    server.heartbeat_notify = {
+        "cycle_id": cid1,
+        "state": "AWAITING_CONFIRM",
+        "draft_id": "draft_p1",
+        "draft_version": 1,
+    }
+    ctrl.tick_server()
+    assert ctrl.bar_state == "AWAITING_CONFIRM"
+
+    # 2. 模擬審核視窗直接呼叫 confirm+archive，Agent 貼入 HIS 後伺服器自動將循環轉 ARCHIVED
+    server.cycles[cid1]["state"] = "ARCHIVED"
+    server.active_cycle_id = None
+    server.heartbeat_notify = None
+
+    # 3. 下一次 tick_server 應同步並自動清回 IDLE
+    ctrl.tick_server()
+    assert ctrl.current_cycle is None
+    assert ctrl.bar_state == "IDLE"
+    assert f"archived:{cid1}" in sv.calls
+
+    # 4. 第二位病患可直接按紅燈開始錄音
+    assert ctrl.on_red() is True
+    assert ctrl.bar_state == "RECORDING"
+    assert ctrl.current_cycle["cycle_id"] != cid1
+
+
 def test_controller_no_tkinter_import():
     """驗證 controller 模組純邏輯性，絕對未 import tkinter。"""
     import ast
