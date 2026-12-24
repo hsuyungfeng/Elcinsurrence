@@ -27,8 +27,8 @@ timeout = int(os.getenv("ELC_SERVER_TIMEOUT", "300"))
 graceful_timeout = 30
 keepalive = 5
 
-# 定期回收 worker，限制長時間執行的記憶體累積。
-max_requests = 2000
+# 單一 worker 同時服務長連線 SSE（/api/live/events），預設不啟用 max_requests 自動回收以免卡住 30 秒。
+max_requests = int(os.getenv("ELC_GUNICORN_MAX_REQUESTS", "0"))
 max_requests_jitter = 100
 
 accesslog = os.path.join(_log_dir, "access.log")
