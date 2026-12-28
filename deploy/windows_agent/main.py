@@ -680,7 +680,7 @@ def _launch_traffic_bar(
     if supervisor:
         atexit.register(supervisor.stop)
 
-    def _open_confirm_window(cycle_id: str) -> None:
+    def _open_confirm_window(cycle_id: str, patient_identity: Optional[dict] = None) -> None:
         """草稿就緒時跳出 SOAP 確認視窗（D-31-05 的醫師確認步驟）。"""
         from deploy.windows_agent.review_client import ReviewClient
         from deploy.windows_agent.review_window import run_review_window
@@ -688,7 +688,12 @@ def _launch_traffic_bar(
         try:
             client = ReviewClient(base_url=server_url, machine_id=settings.machine_id)
             draft_id = client.get_cycle_draft_id(cycle_id) if cycle_id else None
-            run_review_window(client, initial_draft_id=draft_id, cycle_id=cycle_id)
+            run_review_window(
+                client,
+                initial_draft_id=draft_id,
+                cycle_id=cycle_id,
+                patient_identity=patient_identity,
+            )
         except Exception as exc:
             logger.error("開啟 SOAP 確認視窗失敗（循環 %s）：%s", cycle_id, exc)
 

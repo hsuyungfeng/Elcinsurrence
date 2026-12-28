@@ -24,6 +24,7 @@ def run_review_window(
     initial_draft_id: Optional[str] = None,
     cycle_id: Optional[str] = None,
     cloud_summary_text: Optional[str] = None,
+    patient_identity: Optional[dict] = None,
 ) -> None:
     """Launch the Tkinter review window.
 
@@ -100,7 +101,17 @@ def run_review_window(
     scroll_y.config(command=soap_text.yview)
     paned.add(editor_frame, weight=3)
 
-    cloud_frame = ttk.LabelFrame(paned, text="健保雲端病歷 1 年摘要（預留區）", padding=8)
+    cloud_frame = ttk.LabelFrame(paned, text="健保雲端病歷 1 年摘要（唯讀參考，不混入 SOAP）", padding=8)
+    cloud_toolbar = ttk.Frame(cloud_frame)
+    cloud_toolbar.pack(side="top", fill="x", pady=(0, 4))
+
+    cloud_recent_var = tk.StringVar(master=root)
+    cloud_recent_combo = ttk.Combobox(cloud_toolbar, textvariable=cloud_recent_var, state="readonly", width=34)
+    cloud_recent_combo.pack(side="left", padx=(0, 4))
+    cloud_recent_map: dict[str, str] = {}
+    cloud_poll_after_id: Optional[str] = None
+    window_closed = False
+
     cloud_scroll = ttk.Scrollbar(cloud_frame, orient="vertical")
     cloud_scroll.pack(side="right", fill="y")
 
@@ -117,17 +128,119 @@ def run_review_window(
     cloud_text.pack(side="left", fill="both", expand=True)
     cloud_scroll.config(command=cloud_text.yview)
     default_cloud_placeholder = (
-        "【雲端病歷 1 年疾病 Summary 預留區】\n\n"
-        "待串接健保 VPN 雲端藥歷 2.0 擴充套件與本機 Agent 摘要 API 後，\n"
-        "看診核對（姓名／身分證／生日三取二）命中時將自動顯示：\n\n"
-        "• 近一年主要慢性病與就醫脈絡\n"
-        "• 關鍵異常檢驗趨勢（HbA1c、eGFR、LDL 等）\n"
-        "• 跨院用藥重點與重複用藥提醒\n\n"
-        "（此區僅供醫師參考，不會混入貼往展望 HIS 的 SOAP 文字）"
+        "【雲端病歷 1 年疾病 Summary（唯讀）】\n\n"
+        "請從上方下拉選單選擇今日遮罩清單，或使用「2/3 核對」查詢。\n"
+        "（此區僅供醫師參考，絕不會混入貼往展望 HIS 的 SOAP 文字）"
     )
-    cloud_text.insert("1.0", cloud_summary_text or default_cloud_placeholder)
-    cloud_text.config(state="disabled")
+
+    def _set_cloud_text(content: str) -> None:
+        cloud_text.config(state="normal")
+        cloud_text.delete("1.0", tk.END)
+        cloud_text.insert("1.0", content)
+        cloud_text.config(state="disabled")
+
+    def _cancel_cloud_poll() -> None:
+        nonlocal cloud_poll_after_id
+        if cloud_poll_after_id is not None:
+            try:
+                root.after_cancel(cloud_poll_after_id)
+            except Exception:
+                pass
+            cloud_poll_after_id = None
+
+    def _display_cloud_snapshot(snap: dict) -> None:
+        nonlocal cloud_poll_after_id
+        _cancel_cloud_poll()
+        status = snap.get("summary_status", "")
+        label = snap.get("masked_label", "")
+        if status == "pending":
+            _set_cloud_text(f"【{label}】\n\n一年疾病摘要產生中，請稍候...")
+            snapshot_id = snap.get("snapshot_id")
+            if snapshot_id and not window_closed:
+                def _poll_one() -> None:
+                    nonlocal cloud_poll_after_id
+                    cloud_poll_after_id = None
+                    if window_closed:
+                        return
+                    try:
+                        updated = client.get_nhi_cloud_snapshot(snapshot_id)
+                        if updated:
+                            _display_cloud_snapshot(updated)
+                    except Exception:
+                        pass
+                cloud_poll_after_id = root.after(2000, _poll_one)
+        else:
+            body = snap.get("summary_text") or "（尚無摘要內容）"
+            src = snap.get("summary_source") or ""
+            header = f"【{label}】" + (f" ({src})" if src else "")
+            _set_cloud_text(f"{header}\n\n{body}")
+
+    def _refresh_cloud_recent() -> None:
+        try:
+            items = client.list_recent_nhi_cloud(hours=24, limit=30)
+            cloud_recent_map.clear()
+            labels = []
+            for it in items:
+                lbl = f"{it.get('masked_label', '未提供')} [{it.get('summary_status', '')}]"
+                labels.append(lbl)
+                cloud_recent_map[lbl] = it.get("snapshot_id", "")
+            cloud_recent_combo["values"] = labels
+        except Exception:
+            pass
+
+    def _on_cloud_select(_event) -> None:
+        sel = cloud_recent_var.get()
+        sid = cloud_recent_map.get(sel)
+        if not sid:
+            return
+        try:
+            snap = client.get_nhi_cloud_snapshot(sid)
+            if snap:
+                _display_cloud_snapshot(snap)
+        except Exception:
+            pass
+
+    def _on_cloud_quick_match() -> None:
+        from tkinter import simpledialog
+
+        q_name = simpledialog.askstring("2/3 快速核對", "病患姓名（可留空）：", parent=root) or ""
+        q_id = simpledialog.askstring("2/3 快速核對", "身分證字號（可留空）：", parent=root) or ""
+        q_dob = simpledialog.askstring("2/3 快速核對", "生日民國或西元（可留空）：", parent=root) or ""
+        try:
+            res = client.match_nhi_cloud(name=q_name, national_id=q_id, dob=q_dob)
+            if res.get("matched") and res.get("snapshot"):
+                _display_cloud_snapshot(res["snapshot"])
+            else:
+                reason = res.get("reason", "not_found")
+                _set_cloud_text(f"未命中雲端病歷（原因：{reason}）")
+        except Exception as exc:
+            _set_cloud_text(f"核對失敗：{exc}")
+
+    cloud_recent_combo.bind("<<ComboboxSelected>>", _on_cloud_select)
+    ttk.Button(cloud_toolbar, text="🔄", width=3, command=_refresh_cloud_recent).pack(side="left", padx=2)
+    ttk.Button(cloud_toolbar, text="2/3 核對", command=_on_cloud_quick_match).pack(side="left", padx=2)
+
+    def _on_destroy(_event) -> None:
+        nonlocal window_closed
+        window_closed = True
+        _cancel_cloud_poll()
+
+    root.bind("<Destroy>", _on_destroy, add="+")
+
+    _set_cloud_text(cloud_summary_text or default_cloud_placeholder)
     paned.add(cloud_frame, weight=2)
+    if patient_identity and isinstance(patient_identity, dict):
+        try:
+            auto_res = client.match_nhi_cloud(
+                name=patient_identity.get("name"),
+                national_id=patient_identity.get("national_id"),
+                dob=patient_identity.get("dob"),
+            )
+            if auto_res.get("matched") and auto_res.get("snapshot"):
+                _display_cloud_snapshot(auto_res["snapshot"])
+        except Exception:
+            pass
+    _refresh_cloud_recent()
 
     def _load_draft_into_ui(draft_id: str):
         nonlocal current_draft, current_vm

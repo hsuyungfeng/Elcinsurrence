@@ -14,9 +14,12 @@
 from __future__ import annotations
 
 
+import hmac
+
 from flask import Flask, current_app, g, jsonify, request
 
 from elc_audit_engine import audit_log
+from elc_audit_engine.nhi_cloud.identity import load_or_create_secrets
 from elc_audit_engine.lan_trust import (
     BAD_HOST_MESSAGE,
     CROSS_SITE_MESSAGE,
@@ -101,6 +104,31 @@ def register_security(app: Flask) -> None:
 
         g.caller_id = caller_id_for(request.remote_addr)
 
+        # 健保雲端擴充套件窄口放行（早於 CSRF / 跨站讀取檢查）：
+        # 僅限 /api/nhi-cloud/ingest 與 /api/nhi-cloud/health，
+        # 且須同時通過 LAN 網段 + chrome/moz-extension Origin + 恆定時間 Token 比對。
+        origin = request.headers.get("Origin") or ""
+        if request.path in ("/api/nhi-cloud/ingest", "/api/nhi-cloud/health") and origin.startswith(
+            ("chrome-extension://", "moz-extension://")
+        ):
+            provided_token = request.headers.get("X-Elc-Extension-Token") or ""
+            expected_token = (
+                current_app.config.get("ELC_NHI_CLOUD_EXTENSION_TOKEN")
+                or load_or_create_secrets()["extension_token"]
+            )
+            if not provided_token or not expected_token or not hmac.compare_digest(
+                provided_token, expected_token
+            ):
+                current_app.logger.warning(
+                    "拒絕無效 Extension Token：%s %s from %s",
+                    request.method,
+                    audit_log.sanitize_audit_path(request.path),
+                    request.remote_addr,
+                )
+                return jsonify({"status": "error", "message": CROSS_SITE_MESSAGE}), 403
+            g.nhi_ext_origin = origin
+            return None
+
         if is_cross_site_request(
             request.method,
             request.headers.get("Origin"),
@@ -141,6 +169,10 @@ def register_security(app: Flask) -> None:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("X-Frame-Options", "DENY")
+        ext_origin = getattr(g, "nhi_ext_origin", None)
+        if ext_origin:
+            response.headers["Access-Control-Allow-Origin"] = ext_origin
+            response.headers["Vary"] = "Origin"
         return response
 
     @app.after_request
