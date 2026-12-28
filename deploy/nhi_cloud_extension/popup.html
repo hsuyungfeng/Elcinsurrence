@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <title>健保雲端唯讀同步</title>
+    <style>
+      body { font-family: system-ui, sans-serif; width: 280px; padding: 12px; margin: 0; }
+      label { display: block; font-size: 12px; margin-top: 8px; color: #334155; }
+      input { width: 100%; box-sizing: border-box; padding: 6px; margin-top: 2px; }
+      button { margin-top: 10px; padding: 6px 12px; cursor: pointer; }
+      #status { margin-top: 8px; font-size: 12px; color: #475569; }
+    </style>
+  </head>
+  <body>
+    <h3 style="margin: 0 0 8px 0; font-size: 14px;">健保雲端病歷唯讀同步</h3>
+    <label>伺服器位址</label>
+    <input id="server_url" placeholder="http://192.168.68.117:5000" />
+    <label>Extension Token</label>
+    <input id="extension_token" type="password" placeholder="貼上院內 Token" />
+    <label>本機代號（選填）</label>
+    <input id="source_pc" placeholder="REG-01 / EXAM-02" />
+    <button id="save_btn">儲存並測試連線</button>
+    <div id="status">就緒</div>
+    <script src="popup.js"></script>
+  </body>
+</html>

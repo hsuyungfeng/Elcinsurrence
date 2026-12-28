@@ -179,6 +179,45 @@ class ReviewClient:
             raise RuntimeError(f"Reject failed for draft {draft_id}: HTTP {status}")
         return data
 
+    def match_nhi_cloud(
+        self,
+        *,
+        name: Optional[str] = None,
+        national_id: Optional[str] = None,
+        dob: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """以嚴格三取二核對健保雲端病歷 1 年摘要。"""
+        body = {
+            "name": name or "",
+            "national_id": national_id or "",
+            "dob": dob or "",
+        }
+        status, data = self.http.request(self.base_url, "POST", "/api/nhi-cloud/match", json_body=body)
+        if status != 200:
+            logger.warning("Failed to match NHI cloud snapshot: HTTP %d", status)
+            return {"matched": False, "reason": f"http_{status}"}
+        return data
+
+    def list_recent_nhi_cloud(self, hours: int = 24, limit: int = 30) -> List[Dict[str, Any]]:
+        """取得近期已擷取的健保雲端病歷遮罩清單。"""
+        status, data = self.http.request(
+            self.base_url,
+            "GET",
+            f"/api/nhi-cloud/recent?hours={int(hours)}&limit={int(limit)}",
+        )
+        if status != 200:
+            logger.warning("Failed to list recent NHI cloud snapshots: HTTP %d", status)
+            return []
+        return data.get("items", [])
+
+    def get_nhi_cloud_snapshot(self, snapshot_id: str) -> Optional[Dict[str, Any]]:
+        """查詢單筆健保雲端病歷快照的摘要狀態與文字。"""
+        safe_id = urllib.parse.quote(str(snapshot_id), safe="")
+        status, data = self.http.request(self.base_url, "GET", f"/api/nhi-cloud/snapshots/{safe_id}")
+        if status != 200:
+            return None
+        return data.get("snapshot")
+
 
 def build_review_view_model(draft_json: Dict[str, Any]) -> Dict[str, Any]:
     """Transform draft JSON into view model for review UI.

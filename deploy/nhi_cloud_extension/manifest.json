@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Elcinsurrence 健保雲端病歷唯讀同步",
+  "version": "1.0.0",
+  "description": "於健保 VPN 雲端藥歷 2.0 唯讀擷取近一年就醫資料，送至院內伺服器進行 2/3 病患核對與摘要。",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://medcloud2.nhi.gov.tw/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://medcloud2.nhi.gov.tw/*"],
+      "js": ["content_readonly.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "健保雲端唯讀同步"
+  }
+}
