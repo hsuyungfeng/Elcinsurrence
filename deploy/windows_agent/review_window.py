@@ -7,7 +7,9 @@ Tkinter is imported lazily inside run_review_window so this module can be safely
 from __future__ import annotations
 
 import logging
-from typing import Optional
+import queue
+import threading
+from typing import Callable, Optional
 
 from deploy.windows_agent.review_client import (
     DraftChangedError,
@@ -25,6 +27,7 @@ def run_review_window(
     cycle_id: Optional[str] = None,
     cloud_summary_text: Optional[str] = None,
     patient_identity: Optional[dict] = None,
+    fallback_identity_loader: Optional[Callable[[], Optional[dict]]] = None,
 ) -> None:
     """Launch the Tkinter review window.
 
@@ -110,6 +113,8 @@ def run_review_window(
     cloud_recent_combo.pack(side="left", padx=(0, 4))
     cloud_recent_map: dict[str, str] = {}
     cloud_poll_after_id: Optional[str] = None
+    identity_poll_after_id: Optional[str] = None
+    identity_queue: "queue.Queue[Optional[dict]]" = queue.Queue()
     window_closed = False
 
     cloud_scroll = ttk.Scrollbar(cloud_frame, orient="vertical")
@@ -220,26 +225,69 @@ def run_review_window(
     ttk.Button(cloud_toolbar, text="🔄", width=3, command=_refresh_cloud_recent).pack(side="left", padx=2)
     ttk.Button(cloud_toolbar, text="2/3 核對", command=_on_cloud_quick_match).pack(side="left", padx=2)
 
+    def _cancel_identity_poll() -> None:
+        nonlocal identity_poll_after_id
+        if identity_poll_after_id is not None:
+            try:
+                root.after_cancel(identity_poll_after_id)
+            except Exception:
+                pass
+            identity_poll_after_id = None
+
     def _on_destroy(_event) -> None:
         nonlocal window_closed
         window_closed = True
         _cancel_cloud_poll()
+        _cancel_identity_poll()
 
     root.bind("<Destroy>", _on_destroy, add="+")
 
     _set_cloud_text(cloud_summary_text or default_cloud_placeholder)
     paned.add(cloud_frame, weight=2)
-    if patient_identity and isinstance(patient_identity, dict):
+
+    def _poll_identity_queue() -> None:
+        nonlocal identity_poll_after_id
+        identity_poll_after_id = None
+        if window_closed:
+            return
         try:
-            auto_res = client.match_nhi_cloud(
-                name=patient_identity.get("name"),
-                national_id=patient_identity.get("national_id"),
-                dob=patient_identity.get("dob"),
-            )
-            if auto_res.get("matched") and auto_res.get("snapshot"):
-                _display_cloud_snapshot(auto_res["snapshot"])
-        except Exception:
-            pass
+            auto_res = identity_queue.get_nowait()
+        except queue.Empty:
+            identity_poll_after_id = root.after(200, _poll_identity_queue)
+            return
+        if isinstance(auto_res, dict) and auto_res.get("matched") and auto_res.get("snapshot"):
+            _display_cloud_snapshot(auto_res["snapshot"])
+
+    def _start_background_identity_match(initial_id: Optional[dict]) -> None:
+        nonlocal identity_poll_after_id
+
+        def _worker() -> None:
+            ident = initial_id
+            try:
+                if ident is None and fallback_identity_loader is not None:
+                    ident = fallback_identity_loader()
+                if not isinstance(ident, dict):
+                    identity_queue.put(None)
+                    return
+                res = client.match_nhi_cloud(
+                    name=ident.get("name"),
+                    national_id=ident.get("national_id"),
+                    dob=ident.get("dob"),
+                )
+                identity_queue.put(res if isinstance(res, dict) else None)
+            except Exception:
+                identity_queue.put(None)
+            finally:
+                ident = None
+
+        threading.Thread(target=_worker, name="nhi-cloud-auto-match", daemon=True).start()
+        identity_poll_after_id = root.after(200, _poll_identity_queue)
+
+    if (patient_identity and isinstance(patient_identity, dict)) or fallback_identity_loader is not None:
+        _start_background_identity_match(
+            dict(patient_identity) if isinstance(patient_identity, dict) else None
+        )
+        patient_identity = None
     _refresh_cloud_recent()
 
     def _load_draft_into_ui(draft_id: str):

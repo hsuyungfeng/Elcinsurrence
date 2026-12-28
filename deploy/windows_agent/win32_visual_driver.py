@@ -149,6 +149,35 @@ class Win32WindowScreenshotter:
         img.save(out, format="PNG")  # type: ignore[attr-defined]
         return out.getvalue()
 
+    def capture_top_strip(self, app_name: str, crop_ratio: float = 0.22) -> bytes:
+        """Capture only the top strip of the target HIS window into in-memory PNG bytes.
+
+        Never falls back to full-screen capture to avoid photographing unrelated windows.
+        """
+        bbox = self._find_window_rect(app_name)
+        if bbox is None:
+            raise RuntimeError("HIS window not found")
+        left, top, right, bottom = bbox
+        height = bottom - top
+        if right <= left or height <= 0:
+            raise RuntimeError("HIS window not found")
+
+        clamped_ratio = max(0.08, min(0.50, float(crop_ratio)))
+        strip_bottom = top + max(1, int(height * clamped_ratio))
+        strip_bbox = (left, top, right, strip_bottom)
+        self.last_origin = (left, top)
+
+        if self._grab_fn is not None:
+            img = self._grab_fn(strip_bbox)
+        else:
+            from PIL import ImageGrab
+
+            img = ImageGrab.grab(bbox=strip_bbox)
+
+        out = io.BytesIO()
+        img.save(out, format="PNG")  # type: ignore[attr-defined]
+        return out.getvalue()
+
 
 class Win32InputDriver:
     """Win32 ctypes click + clipboard paste + Ctrl+A/C readback with clipboard restoration."""

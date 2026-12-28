@@ -69,6 +69,8 @@ class AgentSettings:
     reviewer_id: str = ""
     enable_live_sse: bool = True
     enable_visual_fallback: bool = False
+    enable_his_header_ocr: bool = False
+    his_header_crop_ratio: float = 0.22
     vlm_base_url: str = ""
     vlm_model: str = "Qwen4-35B-A3B-UD-Q4_K_XL"
     dpi_scale: float = 0.0
@@ -120,6 +122,8 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
                     reviewer_id=data.get("reviewer_id", ""),
                     enable_live_sse=bool(data.get("enable_live_sse", True)),
                     enable_visual_fallback=bool(data.get("enable_visual_fallback", False)),
+                    enable_his_header_ocr=bool(data.get("enable_his_header_ocr", False)),
+                    his_header_crop_ratio=float(data.get("his_header_crop_ratio", 0.22)),
                     vlm_base_url=data.get("vlm_base_url", ""),
                     vlm_model=data.get("vlm_model", "Qwen4-35B-A3B-UD-Q4_K_XL"),
                     dpi_scale=float(data.get("dpi_scale", 0.0)),
@@ -152,6 +156,8 @@ def load_settings(path: Optional[Path] = None) -> AgentSettings:
             reviewer_id=data.get("reviewer_id", ""),
             enable_live_sse=bool(data.get("enable_live_sse", True)),
             enable_visual_fallback=bool(data.get("enable_visual_fallback", False)),
+            enable_his_header_ocr=bool(data.get("enable_his_header_ocr", False)),
+            his_header_crop_ratio=float(data.get("his_header_crop_ratio", 0.22)),
             vlm_base_url=data.get("vlm_base_url", ""),
             vlm_model=data.get("vlm_model", "Qwen4-35B-A3B-UD-Q4_K_XL"),
             dpi_scale=float(data.get("dpi_scale", 0.0)),
@@ -195,6 +201,8 @@ def save_settings(path: Optional[Path], settings: AgentSettings) -> Path:
         "reviewer_id": settings.reviewer_id,
         "enable_live_sse": settings.enable_live_sse,
         "enable_visual_fallback": settings.enable_visual_fallback,
+        "enable_his_header_ocr": settings.enable_his_header_ocr,
+        "his_header_crop_ratio": settings.his_header_crop_ratio,
         "vlm_base_url": settings.vlm_base_url,
         "vlm_model": settings.vlm_model,
         "dpi_scale": settings.dpi_scale,

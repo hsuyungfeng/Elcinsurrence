@@ -680,11 +680,64 @@ def _launch_traffic_bar(
     if supervisor:
         atexit.register(supervisor.stop)
 
+    from deploy.windows_agent.his_header_ocr import (
+        CycleIdentityCache,
+        extract_patient_identity_from_png,
+    )
+    from deploy.windows_agent.win32_visual_driver import (
+        Win32WindowScreenshotter,
+        derive_vlm_base_url,
+    )
+
+    identity_cache = CycleIdentityCache()
+
+    def _capture_and_extract_identity() -> Optional[dict]:
+        if not getattr(settings, "enable_his_header_ocr", False):
+            return None
+        try:
+            screenshotter = Win32WindowScreenshotter()
+            png_bytes = screenshotter.capture_top_strip(
+                settings.app_name,
+                crop_ratio=float(getattr(settings, "his_header_crop_ratio", 0.22)),
+            )
+            vlm_url = derive_vlm_base_url(server_url, getattr(settings, "vlm_base_url", ""))
+            return extract_patient_identity_from_png(
+                png_bytes,
+                vlm_base_url=vlm_url,
+                model=getattr(settings, "vlm_model", "Qwen4-35B-A3B-UD-Q4_K_XL"),
+            )
+        except Exception as exc:
+            logger.debug("header_identity_capture_failed error_type=%s", type(exc).__name__)
+            return None
+
+    def _prefetch_header_identity(cycle_id: str) -> None:
+        if not getattr(settings, "enable_his_header_ocr", False) or not cycle_id:
+            return
+        identity_cache.set_active_cycle(cycle_id)
+
+        def _worker() -> None:
+            identity = _capture_and_extract_identity()
+            if identity is not None:
+                identity_cache.store_if_active(cycle_id, identity)
+
+        threading.Thread(target=_worker, name=f"his-ocr-{cycle_id[:8]}", daemon=True).start()
+
+    def _on_cycle_ended(cycle_id: str) -> None:
+        identity_cache.clear(cycle_id)
+
     def _open_confirm_window(cycle_id: str, patient_identity: Optional[dict] = None) -> None:
         """草稿就緒時跳出 SOAP 確認視窗（D-31-05 的醫師確認步驟）。"""
         from deploy.windows_agent.review_client import ReviewClient
         from deploy.windows_agent.review_window import run_review_window
 
+        resolved_identity = patient_identity
+        if resolved_identity is None and cycle_id:
+            resolved_identity = identity_cache.pop(cycle_id)
+        fallback_loader = (
+            _capture_and_extract_identity
+            if getattr(settings, "enable_his_header_ocr", False)
+            else None
+        )
         try:
             client = ReviewClient(base_url=server_url, machine_id=settings.machine_id)
             draft_id = client.get_cycle_draft_id(cycle_id) if cycle_id else None
@@ -692,7 +745,8 @@ def _launch_traffic_bar(
                 client,
                 initial_draft_id=draft_id,
                 cycle_id=cycle_id,
-                patient_identity=patient_identity,
+                patient_identity=resolved_identity,
+                fallback_identity_loader=fallback_loader,
             )
         except Exception as exc:
             logger.error("開啟 SOAP 確認視窗失敗（循環 %s）：%s", cycle_id, exc)
@@ -738,6 +792,8 @@ def _launch_traffic_bar(
         open_confirm_window=_open_confirm_window,
         on_decision_alert=_on_decision_alert,
         on_decision_close=_close_decision_overlay,
+        on_cycle_started=_prefetch_header_identity,
+        on_cycle_ended=_on_cycle_ended,
     )
 
     sse_client = None
