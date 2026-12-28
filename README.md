@@ -118,6 +118,17 @@
   - 格式限定：16 kHz, 16-bit mono PCM WAV，單段上限 4 MiB（約 2 分鐘音訊）。
   - **等冪性重送**：以 `(cycle_id, seq)` 為鍵，弱網重送相同 SHA-256 視為成功回傳 `{"duplicate": true}`；雜湊不符拋 `ChunkConflictError (409)`。
   - **嚴格 WAV 標頭與格式檢驗**：校驗 RIFF 宣告長度與實際傳入位元組完全一致，並強制 16-bit 偶數位元組對齊，拒絕截斷或損毀檔案（`422 invalid_wav_format`）。
+
+### 9. 健保雲端病歷 2.0 多電腦唯讀擴充、2/3 病患核對與 1 年疾病摘要（2026-12-28）
+- **多電腦共用唯讀瀏覽器擴充（[`deploy/nhi_cloud_extension/`](deploy/nhi_cloud_extension/)）**：
+  - 採用 Chrome/Edge Manifest V3 最小權限架構：`content_readonly.js` 於健保 VPN 雲端藥歷 2.0（`https://medcloud2.nhi.gov.tw/*`）進行**純唯讀**擷取（100% 零 DOM 寫入），由 `background.js` 合併跨分頁紀錄並背景上傳至內網 `POST /api/nhi-cloud/ingest`。
+  - 透過 `uv run --offline python deploy/nhi_cloud_extension/build_zip.py --server-url http://<server-ip>:5000` 一鍵產出內建診所伺服器位址與 Token 之共用壓縮包（`data/output/nhi-cloud-extension-clinic.zip`，已 `.gitignore`），院內掛號台、護理站與診間電腦皆可共用。
+- **伺服器端 2/3 病患核對與本地 Qwen4 摘要（[`src/elc_audit_engine/nhi_cloud/`](src/elc_audit_engine/nhi_cloud/)、[`nhi_cloud.py`](src/elc_audit_engine/api/routes/nhi_cloud.py)）**：
+  - 獨立 SQLite 儲存 `data/db/nhi_cloud.sqlite3`（預設 7 天 TTL 自動清理，金鑰隔離存放於 `~/.config/elc_audit_engine/nhi_cloud.secrets.json` `0600`）。
+  - 支援姓名、身分證字號、西元／民國出生年月日正規化與 HMAC-SHA256 盲索引，看診核對採嚴格 **3 取 2 命中**（同名同生日跨人衝突自動 fail-closed）。
+  - 入庫即由單一背景 worker 呼叫本機 8080 LLM 預先產出四段式繁中「1 年疾病 Summary」（8080 離線自動降級為規則式摘要）。
+- **Windows 10 審核視窗串接（[`review_window.py`](deploy/windows_agent/review_window.py)）**：
+  - 靠右停靠審核視窗（`tk.Toplevel` 不凍結快捷列）下方唯讀區直接顯示今日遮罩病患清單、2/3 快速核對與 1 年疾病摘要，絕不混入上方貼往展望 HIS 的 SOAP 文字框。
   - **循環容量上限保護**：單一循環最多 `MAX_CHUNKS_PER_CYCLE = 120` 段（約 2 小時）且總 PCM 限制 `MAX_CYCLE_PCM_BYTES = 250 MiB`，防範儲存空間耗盡攻擊（`413 cycle_limit_exceeded`）。
   - **無損 PCM 串接**：`finalize` 到齊後依序提取純 PCM frames 組裝乾淨單一 `full.wav`，絕無各段 RIFF 標頭串接導致的交界破音。
 - **循環與心跳 API 擴充**：
