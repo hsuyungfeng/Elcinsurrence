@@ -54,6 +54,8 @@ class BarController:
         auto_recover: bool = True,
         on_decision_alert: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_decision_close: Optional[Callable[[], None]] = None,
+        on_cycle_started: Optional[Callable[[str], None]] = None,
+        on_cycle_ended: Optional[Callable[[str], None]] = None,
     ):
         self.sv_client = sv_client
         self.server_client = server_client
@@ -63,6 +65,8 @@ class BarController:
         self.id_factory = id_factory
         self.on_decision_alert = on_decision_alert
         self.on_decision_close = on_decision_close
+        self.on_cycle_started = on_cycle_started
+        self.on_cycle_ended = on_cycle_ended
         self.active_overlay_cycle_id: Optional[str] = None
 
         # 內部狀態
@@ -86,6 +90,24 @@ class BarController:
 
         if auto_recover:
             self.recover_on_startup()
+
+    def _clear_current_cycle(self) -> None:
+        """統一清空 current_cycle 並觸發 on_cycle_ended callback。"""
+        prev = self.current_cycle
+        self.current_cycle = None
+        cid = prev.get("cycle_id") if isinstance(prev, dict) else None
+        if cid and self.on_cycle_ended is not None:
+            try:
+                self.on_cycle_ended(str(cid))
+            except Exception as exc:
+                logger.debug("on_cycle_ended failed: %s", type(exc).__name__)
+
+    def _notify_cycle_started(self, cycle_id: Optional[str]) -> None:
+        if cycle_id and self.on_cycle_started is not None:
+            try:
+                self.on_cycle_started(str(cycle_id))
+            except Exception as exc:
+                logger.debug("on_cycle_started failed: %s", type(exc).__name__)
 
     def recover_on_startup(self) -> None:
         """快捷列重啟時狀態還原 (Pitfall 8)."""
@@ -119,7 +141,7 @@ class BarController:
                                 self.server_client.abandon(active["cycle_id"], reason_code="start_incomplete")
                             except Exception:
                                 pass
-                            self.current_cycle = None
+                            self._clear_current_cycle()
                         else:
                             # 已有分段送達但 SoapVoice 已停止，標記中斷供醫師介入
                             self.current_cycle = active
@@ -180,6 +202,7 @@ class BarController:
                     else:
                         cycle = self.server_client.get_active(self.settings.machine_id)
                     self.current_cycle = cycle
+                    self._notify_cycle_started(cycle.get("cycle_id") if isinstance(cycle, dict) else None)
                     self.last_toast = "已切換至既有進行中循環"
                     return True
                 self.last_toast = f"伺服器建立循環失敗: {exc.message}"
@@ -197,6 +220,7 @@ class BarController:
                 self.sv_online = True
                 self.sv_status = sv_resp
                 self.current_cycle = cycle
+                self._notify_cycle_started(cycle_id)
                 self.last_toast = "開始錄音"
                 return True
             except (IpcRejected, IpcUnavailable) as exc:
@@ -207,7 +231,7 @@ class BarController:
                     self.server_client.abandon(cycle_id, reason_code="start_failed")
                 except Exception:
                     pass
-                self.current_cycle = None
+                self._clear_current_cycle()
                 self.last_toast = "麥克風或 SoapVoice 啟動失敗"
                 return False
         finally:
@@ -277,7 +301,7 @@ class BarController:
             status_code, body = self.server_client.archive(cycle_id, cmd_id)
             self.server_online = True
             if status_code == 200:
-                self.current_cycle = None
+                self._clear_current_cycle()
                 self.pending_action = None
                 self.last_toast = "封存成功"
                 try:
@@ -421,7 +445,7 @@ class BarController:
                 if isinstance(refreshed, dict) and refreshed.get("state"):
                     r_state = refreshed.get("state")
                     if r_state in ("ARCHIVED", "ABANDONED"):
-                        self.current_cycle = None
+                        self._clear_current_cycle()
                         self.pending_action = None
                         if r_state == "ARCHIVED":
                             self.last_toast = "已完成寫入，待命中"
@@ -433,7 +457,7 @@ class BarController:
                         self.current_cycle = refreshed
             except ServerRejected as exc:
                 if exc.status == 404:
-                    self.current_cycle = None
+                    self._clear_current_cycle()
                     self.pending_action = None
             except Exception:
                 pass
@@ -450,7 +474,7 @@ class BarController:
                 status_code, body = self.server_client.archive(cid, cmd_id)
                 if status_code == 200:
                     self.pending_action = None
-                    self.current_cycle = None
+                    self._clear_current_cycle()
                     self.last_toast = "封存成功"
                     try:
                         self.sv_client.archived(cid)
