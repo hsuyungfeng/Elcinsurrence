@@ -118,17 +118,6 @@
   - 格式限定：16 kHz, 16-bit mono PCM WAV，單段上限 4 MiB（約 2 分鐘音訊）。
   - **等冪性重送**：以 `(cycle_id, seq)` 為鍵，弱網重送相同 SHA-256 視為成功回傳 `{"duplicate": true}`；雜湊不符拋 `ChunkConflictError (409)`。
   - **嚴格 WAV 標頭與格式檢驗**：校驗 RIFF 宣告長度與實際傳入位元組完全一致，並強制 16-bit 偶數位元組對齊，拒絕截斷或損毀檔案（`422 invalid_wav_format`）。
-
-### 9. 健保雲端病歷 2.0 多電腦唯讀擴充、2/3 病患核對與 1 年疾病摘要（2026-12-28）
-- **多電腦共用唯讀瀏覽器擴充（[`deploy/nhi_cloud_extension/`](deploy/nhi_cloud_extension/)）**：
-  - 採用 Chrome/Edge Manifest V3 最小權限架構：`content_readonly.js` 於健保 VPN 雲端藥歷 2.0（`https://medcloud2.nhi.gov.tw/*`）進行**純唯讀**擷取（100% 零 DOM 寫入），由 `background.js` 合併跨分頁紀錄並背景上傳至內網 `POST /api/nhi-cloud/ingest`。
-  - 透過 `uv run --offline python deploy/nhi_cloud_extension/build_zip.py --server-url http://<server-ip>:5000` 一鍵產出內建診所伺服器位址與 Token 之共用壓縮包（`data/output/nhi-cloud-extension-clinic.zip`，已 `.gitignore`），院內掛號台、護理站與診間電腦皆可共用。
-- **伺服器端 2/3 病患核對與本地 Qwen4 摘要（[`src/elc_audit_engine/nhi_cloud/`](src/elc_audit_engine/nhi_cloud/)、[`nhi_cloud.py`](src/elc_audit_engine/api/routes/nhi_cloud.py)）**：
-  - 獨立 SQLite 儲存 `data/db/nhi_cloud.sqlite3`（預設 7 天 TTL 自動清理，金鑰隔離存放於 `~/.config/elc_audit_engine/nhi_cloud.secrets.json` `0600`）。
-  - 支援姓名、身分證字號、西元／民國出生年月日正規化與 HMAC-SHA256 盲索引，看診核對採嚴格 **3 取 2 命中**（同名同生日跨人衝突自動 fail-closed）。
-  - 入庫即由單一背景 worker 呼叫本機 8080 LLM 預先產出四段式繁中「1 年疾病 Summary」（8080 離線自動降級為規則式摘要）。
-- **Windows 10 審核視窗串接（[`review_window.py`](deploy/windows_agent/review_window.py)）**：
-  - 靠右停靠審核視窗（`tk.Toplevel` 不凍結快捷列）下方唯讀區直接顯示今日遮罩病患清單、2/3 快速核對與 1 年疾病摘要，絕不混入上方貼往展望 HIS 的 SOAP 文字框。
   - **循環容量上限保護**：單一循環最多 `MAX_CHUNKS_PER_CYCLE = 120` 段（約 2 小時）且總 PCM 限制 `MAX_CYCLE_PCM_BYTES = 250 MiB`，防範儲存空間耗盡攻擊（`413 cycle_limit_exceeded`）。
   - **無損 PCM 串接**：`finalize` 到齊後依序提取純 PCM frames 組裝乾淨單一 `full.wav`，絕無各段 RIFF 標頭串接導致的交界破音。
 - **循環與心跳 API 擴充**：
@@ -143,6 +132,18 @@
   - 將 `ClinicAssist` Phase 10 三大功能（處方／照護計畫合理性終檢、跨次交班本、臨床自費互補建議）原生整合進 `/` 主工作台 `#tabMode5`（[`static/js/clinical_brain.js`](static/js/clinical_brain.js)），移除舊 `/clinic-assist` 獨立頁與冗餘 Phase 1–9 路由，精簡為 7 支 Phase 10 端點。
 - **Track 4→5 自動觸發與統一 Decision Bundle / SSE / Action API（Phase 41）**：
   - 錄音結案產出 SOAP 後於背景自動從 `P` 段抽取「日後照護計畫」觸發一次 Track 5，透過 `BEGIN IMMEDIATE` 原子更新 `recording_cycles.extras_json`（並由 `read_cycle_extras()` 直接讀取 SQLite），經由 Zero-PHI SSE（`GET /api/live/events`）、`GET /api/live/encounter/<cycle_id>/decision-bundle` 與 `POST /api/live/encounter/<cycle_id>/action` 同時支撐模式 A 與模式 B。
+
+### 10. 健保雲端病歷 2.0 多電腦唯讀擴充、HIS 標頭自動辨識 2/3 核對與 1 年疾病摘要（2026-12-28）
+- **多電腦共用唯讀瀏覽器擴充（[`deploy/nhi_cloud_extension/`](deploy/nhi_cloud_extension/)）**：
+  - Chrome/Edge Manifest V3 最小權限架構：`content_readonly.js` 於健保 VPN 雲端藥歷 2.0（`https://medcloud2.nhi.gov.tw/*`）進行**純唯讀**擷取（100% 零 DOM 寫入），由 `background.js` 合併跨分頁紀錄並背景上傳至內網 `POST /api/nhi-cloud/ingest`。
+  - 透過 `uv run --offline python deploy/nhi_cloud_extension/build_zip.py --server-url http://<server-ip>:5000` 一鍵產出內建診所伺服器位址與 Token 之共用壓縮包（`data/output/nhi-cloud-extension-clinic.zip`，已 `.gitignore`），院內掛號台、護理站與診間電腦皆可共用。
+- **伺服器端 2/3 病患核對與本地 Qwen4 摘要（[`src/elc_audit_engine/nhi_cloud/`](src/elc_audit_engine/nhi_cloud/)、[`nhi_cloud.py`](src/elc_audit_engine/api/routes/nhi_cloud.py)）**：
+  - 獨立 SQLite 儲存 `data/db/nhi_cloud.sqlite3`（預設 7 天 TTL 自動清理，金鑰隔離存放於 `~/.config/elc_audit_engine/nhi_cloud.secrets.json` `0600`）。
+  - 支援姓名、身分證字號、西元／民國出生年月日正規化與 HMAC-SHA256 盲索引，看診核對採嚴格 **3 取 2 命中**（同名同生日跨人衝突自動 fail-closed）。
+  - 入庫即由單一背景 worker 呼叫本機 8080 LLM 預先產出四段式繁中「1 年疾病 Summary」（8080 離線自動降級為規則式摘要）。
+- **HIS 頂部病患標頭自動辨識與審核視窗串接（[`his_header_ocr.py`](deploy/windows_agent/his_header_ocr.py)、[`review_window.py`](deploy/windows_agent/review_window.py)）**：
+  - `Win32WindowScreenshotter.capture_top_strip()` 純記憶體擷取 HIS 視窗頂部標頭（預設 22%，絕不落檔、找不到視窗不退回全螢幕），於按紅燈開始錄音時背景預抓並以 `CycleIdentityCache`（`active_cycle_id` generation 防串場）快取，開審核視窗時非阻塞自動觸發 `/api/nhi-cloud/match`。
+  - 靠右停靠審核視窗（`tk.Toplevel` 不凍結快捷列）下方唯讀區顯示遮罩命中狀態與 1 年疾病摘要，未命中／衝突 fail-closed 保留今日遮罩下拉選單與手動 2/3 列，絕不混入上方貼往展望 HIS 的 SOAP 文字框。
   - 架構規格書：[`docs/architecture/ambient_clinical_loop_spec.md`](docs/architecture/ambient_clinical_loop_spec.md)；API 串接指南：[`apiconnect.md`](apiconnect.md)。
 - **夜間端對端加密雲端災備 ＋ Windows HIS 懸浮小程式串接 SSE（Phase 42）**：
   - [`src/elc_audit_engine/encrypted_backup.py`](src/elc_audit_engine/encrypted_backup.py)：SQLite Online Backup 一致性快照、私有 `0o700` 暫存區、零外部依賴 Encrypt-then-MAC（OpenSSL AES-256-CBC PBKDF2-SHA256 600k ＋ Python HMAC-SHA256 先驗後解）、可插拔上傳（`local://` / `rclone://` / `cmd://`）、7 天地端滾動留存與 `keygen`/`backup`/`verify`/`restore` CLI，整合至 `deploy/backup.sh` 與 `deploy/elc-backup.timer`（同步修復 `backup_job.py` 私有 `0o700` `TemporaryDirectory` 暫存）。
