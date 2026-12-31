@@ -199,3 +199,15 @@ Read `.planning/HANDOFF.json` and `.planning/phases/43-doctor-toolbox-b1-b2/.con
 4. **Phase 45 — Doctor Toolbox × `CRMschdule` Live Follow-Up Integration**:
    - Wire `/toolbox` `handoff_crm_preschedule` outbox directly to `CRMschdule` via de-identified `crm_chart_no` API for automated post-visit follow-up scheduling.
 5. **Rules Backup Pinning & Sync Throttling (`sync_latest_rules.py`)** & **Unified Rule-Block HTML Renderer Helper**.
+
+
+---
+
+## Windows Client Build & SSH Deployment (`192.168.68.108`)
+
+- **SSH 連線**：`ssh Administrator@192.168.68.108`（主機名稱 `DESKTOP-PLS2SQ4`，已設定本機 `id_ed25519` 公鑰免密碼登入）。
+- **建置目錄與執行檔路徑**：`C:\ElcBuild\Elcinsurrence` ➔ `C:\ElcBuild\Elcinsurrence\dist\ElcAgent\ElcAgent.exe`。
+- **重新打包注意事項**：
+  1. 打包前先停止 `ElcAgent.exe`（避免輸出目錄被鎖定）。
+  2. 執行 `uv run pyinstaller deploy\windows_agent\ElcAgent.spec --noconfirm` 會清空並重建 `dist\ElcAgent\`，**務必將 `C:\ElcBuild\SoapVoice\dist\SoapVoiceClient` 複製回 `C:\ElcBuild\Elcinsurrence\dist\ElcAgent\SoapVoice`**，否則 `ElcAgent` 重啟後會無法帶起 `SoapVoice.exe`（快捷列顯示 `SoapVoice 未連線`）。
+  3. 透過 SSH 啟動 GUI 會落在 Session 0，打包完成後請於 Windows 桌面雙擊啟動 `ElcAgent.exe`。

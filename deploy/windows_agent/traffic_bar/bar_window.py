@@ -18,6 +18,7 @@ from deploy.windows_agent.config import AgentSettings, save_settings
 from deploy.windows_agent.traffic_bar.bar_position import clamp_position
 from deploy.windows_agent.traffic_bar.bar_state import (
     ENABLED,
+    STATE_IDLE,
     on_press,
 )
 from deploy.windows_agent.traffic_bar.controller import BarController
@@ -78,6 +79,7 @@ class BarViewModel:
         red_fg: str = COLOR_TEXT_MAIN,
         green_fg: str = COLOR_TEXT_MAIN,
         yellow_fg: str = COLOR_TEXT_MAIN,
+        reset_enabled: bool = False,
     ):
         self.bar_state = bar_state
         self.status_text = display_status
@@ -100,6 +102,7 @@ class BarViewModel:
         self.red_fg = red_fg
         self.green_fg = green_fg
         self.yellow_fg = yellow_fg
+        self.reset_enabled = reset_enabled
 
 
 def build_view_model(
@@ -116,6 +119,7 @@ def build_view_model(
     red_en = "red" in ENABLED.get(st, frozenset()) and controller.pending_action is None
     green_en = "green" in ENABLED.get(st, frozenset()) and controller.pending_action is None
     yellow_en = "yellow" in ENABLED.get(st, frozenset()) and controller.pending_action is None
+    reset_en = st != STATE_IDLE or controller.pending_action is not None
 
     red_bg = COLOR_RED_ACTIVE if red_en else COLOR_DISABLED_BG
     green_bg = COLOR_GREEN_ACTIVE if green_en else COLOR_DISABLED_BG
@@ -164,6 +168,7 @@ def build_view_model(
         red_fg=red_fg,
         green_fg=green_fg,
         yellow_fg=yellow_fg,
+        reset_enabled=reset_en,
     )
 
 
@@ -305,21 +310,21 @@ class TrafficBarWindow:
         )
         self.btn_green.pack(side="left", padx=2)
 
-        # 黃燈按鈕
-        self.btn_yellow = tk.Button(
+        # 強制重置按鈕（取代原本黃燈存檔鈕，卡住時可一鍵放棄並回到待命）
+        self.btn_reset = tk.Button(
             self.btn_frame,
-            text=BUTTON_LABELS["yellow"],
-            font=("Microsoft JhengHei UI", 10, "bold"),
-            bg=COLOR_YELLOW_DIM,
+            text="↺ 重置",
+            font=("Microsoft JhengHei UI", 9, "bold"),
+            bg=COLOR_DISABLED_BG,
             fg="#FFFFFF",
-            activebackground=COLOR_YELLOW_ACTIVE,
+            activebackground="#6B7280",
             bd=0,
             width=6,
             relief="flat",
-            command=self._on_yellow_click,
+            command=self._on_reset_click,
             cursor="hand2",
         )
-        self.btn_yellow.pack(side="left", padx=2)
+        self.btn_reset.pack(side="left", padx=2)
 
         # 展開/收合切換鈕
         self.btn_toggle = tk.Button(
@@ -477,6 +482,11 @@ class TrafficBarWindow:
         self.controller.on_yellow()
         self._refresh_view()
 
+    def _on_reset_click(self) -> None:
+        self.controller.on_reset()
+        self._show_toast(self.controller.last_toast or "已重置，待命中")
+        self._refresh_view()
+
     def _on_tick(self) -> None:
         """定時驅動 controller 通訊輪詢與介面更新。"""
         import time
@@ -541,13 +551,21 @@ class TrafficBarWindow:
             state="normal" if vm.green_enabled else "disabled",
             disabledforeground=COLOR_DISABLED_FG,
         )
-        self.btn_yellow.configure(
-            text=vm.yellow_label,
-            bg=vm.yellow_bg,
-            fg=vm.yellow_fg,
-            state="normal" if vm.yellow_enabled else "disabled",
-            disabledforeground=COLOR_DISABLED_FG,
-        )
+        if hasattr(self, "btn_yellow"):
+            self.btn_yellow.configure(
+                text=vm.yellow_label,
+                bg=vm.yellow_bg,
+                fg=vm.yellow_fg,
+                state="normal" if vm.yellow_enabled else "disabled",
+                disabledforeground=COLOR_DISABLED_FG,
+            )
+        if hasattr(self, "btn_reset"):
+            self.btn_reset.configure(
+                bg="#D97706" if vm.reset_enabled else COLOR_DISABLED_BG,
+                fg=COLOR_TEXT_MAIN if vm.reset_enabled else COLOR_DISABLED_FG,
+                state="normal" if vm.reset_enabled else "disabled",
+                disabledforeground=COLOR_DISABLED_FG,
+            )
 
         if hasattr(self, "lbl_status"):
             self.lbl_status.configure(text=vm.status_text)

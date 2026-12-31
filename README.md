@@ -753,3 +753,10 @@ PDF 輸出於 `data/output/*`（已 `.gitignore`，含 PHI 絕不進版控）。
 - **全景架構升級計畫**：[`plan-v5.md`](docs/plans/plan-v5.md)（深度整合 SoapVoice、Agent-Desktop 與 WebBrain）
 - **開發進度與里程碑**：[`progress.md`](progress.md)
 - **改進意見與架構分析**：[`deepflash4improve.md`](deepflash4improve.md)
+
+---
+
+## 🔄 快捷列防卡死與重置機制（2026-12-31 更新）
+
+- **Server 端**：`pipeline.py` 發生轉錄為空（`TRANSCRIPT_EMPTY`）等失敗或 `AWAITING_DRAFT` 逾時（預設 180 秒，可由 `ELC_AWAITING_DRAFT_TIMEOUT_SEC` 調整）時，自動轉為 `DRAFT_UNUSABLE`，避免快捷列卡在「等待草稿」。
+- **Client 端（`ElcAgent` 快捷列）**：按鈕列改為 `▶ 開始 / ■ 結束 / ↺ 重置`，卡住時可一鍵放棄當前循環並恢復待命紅燈；Windows 端已設定開機啟動捷徑（`Startup\ElcAgent.lnk`）。

@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, jsonify, request
 
@@ -41,6 +43,47 @@ _CYCLE_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _COMMAND_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _MACHINE_ID_RE = re.compile(r"^[0-9a-zA-Z_-]{1,64}$")
 _ROOM_ID_RE = re.compile(r"^[\w\-]{1,32}$", re.UNICODE)
+
+
+def _awaiting_draft_timeout_sec() -> int:
+    raw = os.environ.get("ELC_AWAITING_DRAFT_TIMEOUT_SEC", "180").strip()
+    try:
+        val = int(raw)
+        return val if val > 0 else 180
+    except ValueError:
+        return 180
+
+
+def _expire_stale_awaiting_draft(store, cycle: dict | None) -> dict | None:
+    """若循環停在 AWAITING_DRAFT 超過設定秒數且無草稿，自動轉為 DRAFT_UNUSABLE。"""
+    if not cycle or cycle.get("state") != STATE_AWAITING_DRAFT or cycle.get("draft_id"):
+        return cycle
+    updated_raw = cycle.get("updated_at") or cycle.get("created_at")
+    if not updated_raw:
+        return cycle
+    try:
+        updated_dt = datetime.fromisoformat(str(updated_raw).replace("Z", "+00:00"))
+        if updated_dt.tzinfo is None:
+            updated_dt = updated_dt.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - updated_dt).total_seconds()
+    except Exception:
+        return cycle
+
+    timeout_sec = _awaiting_draft_timeout_sec()
+    if elapsed < timeout_sec:
+        return cycle
+
+    try:
+        return transition_cycle(
+            store,
+            cycle["cycle_id"],
+            STATE_DRAFT_UNUSABLE,
+            actor="system_timeout",
+            expect_from=STATE_AWAITING_DRAFT,
+            fields={"last_error": f"AWAITING_DRAFT_TIMEOUT: 產生草稿逾時（超過 {timeout_sec} 秒）"},
+        )
+    except Exception:
+        return cycle
 
 
 def _json_object() -> dict:
@@ -162,7 +205,8 @@ def query_cycles():
     if not _MACHINE_ID_RE.match(machine_id):
         raise ApiError(f"不合法的 machine_id 格式：{machine_id!r}", status=422)
 
-    cycle = get_active_cycle(case_store(), machine_id)
+    store = case_store()
+    cycle = _expire_stale_awaiting_draft(store, get_active_cycle(store, machine_id))
     return jsonify({"status": "success", "cycle": cycle}), 200
 
 
@@ -172,7 +216,8 @@ def get_cycle_by_id(cycle_id: str):
     if not _CYCLE_ID_RE.match(cycle_id):
         raise ApiError("查無此循環", status=404)
 
-    cycle = get_cycle(case_store(), cycle_id)
+    store = case_store()
+    cycle = _expire_stale_awaiting_draft(store, get_cycle(store, cycle_id))
     if not cycle:
         raise ApiError("查無此循環", status=404)
 

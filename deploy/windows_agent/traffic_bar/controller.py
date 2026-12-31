@@ -355,6 +355,29 @@ class BarController:
             self.current_cycle["state"] = STATE_CONFIRMED
         return res
 
+    def on_reset(self) -> bool:
+        """強制放棄當前卡住的循環並重置本機狀態回到待命 (IDLE)。"""
+        self._close_active_decision_overlay()
+        cid = self.current_cycle.get("cycle_id") if isinstance(self.current_cycle, dict) else None
+        if cid:
+            try:
+                self.server_client.abandon(cid, reason_code="user_reset")
+                self.server_online = True
+            except ServerUnavailable:
+                self.server_online = False
+            except Exception:
+                pass
+            try:
+                self.sv_client.archived(cid)
+            except Exception:
+                pass
+
+        self.pending_action = None
+        self.pending_server_stop = None
+        self._clear_current_cycle()
+        self.last_toast = "已重置，待命中"
+        return True
+
     def tick_soapvoice(self) -> None:
         """每秒輪詢一次 SoapVoice 狀態與處理補送 (契約 §1)."""
         try:

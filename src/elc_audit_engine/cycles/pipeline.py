@@ -195,7 +195,11 @@ def _record_pipeline_failure(
     *,
     transcript_path: Optional[str] = None,
 ) -> None:
-    """以交易安全方式記錄純系統錯誤摘要至 ``last_error``（必要時附帶 ``transcript_path``）。"""
+    """以交易安全方式記錄純系統錯誤摘要至 ``last_error``（必要時附帶 ``transcript_path``）。
+
+    若循環目前處於 ``AWAITING_DRAFT`` 且尚未產生草稿，同步轉為 ``DRAFT_UNUSABLE``，
+    避免快捷列永遠卡在「等待草稿」。
+    """
     now = _now_iso()
     conn = store._connect()
     try:
@@ -204,15 +208,32 @@ def _record_pipeline_failure(
             cur = conn.cursor()
             if transcript_path is not None:
                 cur.execute(
-                    "UPDATE recording_cycles SET last_error = ?, transcript_path = ?, updated_at = ? "
+                    "UPDATE recording_cycles "
+                    "SET last_error = ?, transcript_path = ?, updated_at = ?, "
+                    "    state = CASE WHEN state = ? THEN ? ELSE state END "
                     "WHERE cycle_id = ? AND draft_id IS NULL",
-                    (error_summary, transcript_path, now, cycle_id),
+                    (
+                        error_summary,
+                        transcript_path,
+                        now,
+                        STATE_AWAITING_DRAFT,
+                        STATE_DRAFT_UNUSABLE,
+                        cycle_id,
+                    ),
                 )
             else:
                 cur.execute(
-                    "UPDATE recording_cycles SET last_error = ?, updated_at = ? "
+                    "UPDATE recording_cycles "
+                    "SET last_error = ?, updated_at = ?, "
+                    "    state = CASE WHEN state = ? THEN ? ELSE state END "
                     "WHERE cycle_id = ? AND draft_id IS NULL",
-                    (error_summary, now, cycle_id),
+                    (
+                        error_summary,
+                        now,
+                        STATE_AWAITING_DRAFT,
+                        STATE_DRAFT_UNUSABLE,
+                        cycle_id,
+                    ),
                 )
     finally:
         conn.close()
